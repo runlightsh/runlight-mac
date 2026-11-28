@@ -581,7 +581,7 @@ extension AppModel {
         case .icon:
             return nil
         case .total:
-            return totals.visitors.map { ($0, "\($0.formatted(.number)) total site visits \(when), across every site") }
+            return totals.visitors.map { ($0, "\($0.formatted(.number)) total visitors \(when), across every site") }
         case .site(let key):
             guard let site = allSites.first(where: { $0.connection.id == key.connection && $0.site.id == key.site })?.site,
                   let visitors = summary(key).visitors else { return nil }

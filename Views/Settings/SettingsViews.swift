@@ -24,7 +24,7 @@ struct GeneralSettingsView: View {
                 @Bindable var model = model
                 Picker(selection: $model.menuBarDisplay) {
                     Text("Icon only").tag(MenuBarDisplay.icon)
-                    Text("Total site visits").tag(MenuBarDisplay.total)
+                    Text("Total visitors").tag(MenuBarDisplay.total)
                     if !model.shownSites.isEmpty {
                         Divider()
                         ForEach(model.shownSites, id: \.site.id) { entry in

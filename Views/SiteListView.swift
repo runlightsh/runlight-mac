@@ -64,7 +64,7 @@ private struct TotalsHeader: View {
         let totals = model.totals
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
-                Caption(text: model.period == .today ? "Total site visits" : "Total site visits, \(model.period.title)")
+                Caption(text: model.period == .today ? "Total visitors" : "Total visitors, \(model.period.title)")
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
                     Text(totals.visitors.map { $0.formatted(.number) } ?? "…")
                         .font(.system(size: 28, weight: .semibold, design: .rounded))
@@ -81,7 +81,7 @@ private struct TotalsHeader: View {
                     .opacity(totals.change == nil ? 0 : 1)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(totals.visitors ?? 0) total site visits \(model.period == .today ? "today" : "in the last \(model.period.title)"), \(NumberText.spokenChange(totals.change, period: model.period))")
+            .accessibilityLabel("\(totals.visitors ?? 0) total visitors \(model.period == .today ? "today" : "in the last \(model.period.title)"), \(NumberText.spokenChange(totals.change, period: model.period))")
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {
                 Caption(text: "Conversions")
