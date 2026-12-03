@@ -67,6 +67,9 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKN
     private let webView: WKWebView
     private let progress = LoadingBar()
     private let problem = NSHostingView(rootView: AnyView(EmptyView()))
+    /// The notice that a download was saved, at the window's foot.
+    private let saved = NSHostingView(rootView: AnyView(EmptyView()))
+    private var savedTimer: Task<Void, Never>?
     private var observations: [NSKeyValueObservation] = []
     private var backButton: NSButton?
     private var forwardButton: NSButton?
@@ -103,7 +106,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKN
         super.init(window: window)
 
         let container = NSView()
-        for view in [webView, progress, problem] as [NSView] {
+        for view in [webView, progress, problem, saved] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(view)
         }
@@ -120,8 +123,14 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKN
             problem.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             problem.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             problem.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            saved.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            // The notice carries its own margin, which leaves room for its shadow.
+            saved.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            saved.widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor, constant: -2 * Theme.Space.xl),
         ])
         problem.isHidden = true
+        saved.sizingOptions = .intrinsicContentSize
+        saved.isHidden = true
         window.contentView = container
 
         let toolbar = NSToolbar(identifier: "Dashboard")
@@ -132,6 +141,13 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKN
         window.delegate = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // `-ShowSavedNotice export.zip` shows the saved-download notice for that file, to look at it without exporting.
+        if let name = UserDefaults.standard.string(forKey: "ShowSavedNotice") {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                self?.showSaved(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].appending(path: name))
+            }
+        }
 
         observations = [
             webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
@@ -319,10 +335,59 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKN
     }
 
     func downloadDidFinish(_ download: WKDownload) {
+        guard let file = download.progress.fileURL else { return }
         // The Downloads stack in the Dock bounces, as it does for Safari.
-        if let path = download.progress.fileURL?.path {
-            DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: path)
+        DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: file.path)
+        showSaved(file)
+    }
+
+    /// Says where a download went, with a way to it, then goes after a few seconds unless the pointer rests on it.
+    func showSaved(_ file: URL) {
+        // The sandbox's Downloads is a link to the real one; Finder should show the real folder.
+        let file = file.resolvingSymlinksInPath()
+        saved.rootView = AnyView(
+            DownloadNotice(
+                name: file.lastPathComponent,
+                reveal: { [weak self] in
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                    self?.hideSaved()
+                },
+                close: { [weak self] in self?.hideSaved() },
+                hover: { [weak self] inside in
+                    if inside { self?.savedTimer?.cancel() } else { self?.hideSavedLater() }
+                }
+            )
+        )
+        if saved.isHidden {
+            saved.alphaValue = 0
+            saved.isHidden = false
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                saved.animator().alphaValue = 1
+            }
         }
+        NSAccessibility.post(element: saved, notification: .announcementRequested, userInfo: [.announcement: "Saved \(file.lastPathComponent) to Downloads", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        hideSavedLater()
+    }
+
+    private func hideSavedLater() {
+        savedTimer?.cancel()
+        savedTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled else { return }
+            self?.hideSaved()
+        }
+    }
+
+    private func hideSaved() {
+        savedTimer?.cancel()
+        guard !saved.isHidden else { return }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.18
+            saved.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in self?.saved.isHidden = true }
+        })
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
@@ -479,5 +544,66 @@ enum DockPresence {
                 NSApp.setActivationPolicy(.accessory)
             }
         }
+    }
+}
+
+/// "Saved to Downloads", the file's name, and Show in Finder: the notice a finished download leaves at the
+/// foot of the dashboard window, since a page saving a file otherwise shows nothing.
+private struct DownloadNotice: View {
+    let name: String
+    let reveal: () -> Void
+    let close: () -> Void
+    let hover: (Bool) -> Void
+    @State private var shown = false
+
+    var body: some View {
+        HStack(spacing: Theme.Space.m) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 22))
+                .foregroundStyle(Theme.lamp)
+                .symbolEffect(.bounce, value: shown)
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Text("Saved to Downloads")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(name)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(minWidth: 140, maxWidth: 280, alignment: .leading)
+            Button("Show in Finder", action: reveal)
+                .buttonStyle(LampButtonStyle(compact: true))
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Close")
+            .accessibilityLabel("Close")
+        }
+        .padding(.leading, Theme.Space.m)
+        .padding(.trailing, Theme.Space.s)
+        .padding(.vertical, Theme.Space.s + 2)
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.regularMaterial)
+                .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Theme.hairline)
+        }
+        .offset(y: shown ? 0 : 10)
+        .onAppear {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { shown = true }
+        }
+        .onHover(perform: hover)
+        .padding(Theme.Space.xl)
+        .fixedSize()
+        .accessibilityElement(children: .contain)
     }
 }
