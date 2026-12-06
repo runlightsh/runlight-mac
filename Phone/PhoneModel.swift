@@ -10,22 +10,41 @@ final class PhoneModel {
     /// True while every connection is being asked again, as on pull to refresh.
     private(set) var refreshing = false
 
+    /// The period the screens show, kept between launches.
+    var period: Period = .today {
+        didSet { defaults.set(period.rawValue, forKey: "period") }
+    }
+    /// The last good numbers for each period and site, kept on disk so the app opens with them.
+    var snapshots: [Period: [SiteKey: SiteSnapshot]] = [:]
+    /// Each site's icon, as fetched, and when it was asked for (an empty Data means it has none).
+    var icons: [SiteKey: IconEntry] = [:]
+    /// Who's on now and the top pages and sources, for sites that have been opened. Memory only.
+    var details: [SiteKey: SiteDetail] = [:]
+    /// Why a site's last fetch failed, until one works.
+    var failures: [SiteKey: RunlightError] = [:]
+    /// True while the network is down; the numbers stay.
+    var offline = false
+
     let store: ConnectionStore
+    let defaults: UserDefaults
     private let vault: TokenVault
     let session: URLSession
     let now: @Sendable () -> Date
 
-    init(store: ConnectionStore = .standard, vault: TokenVault = Keychain(), session: URLSession = .shared, now: @escaping @Sendable () -> Date = Date.init) {
+    init(store: ConnectionStore = .standard, vault: TokenVault = Keychain(), session: URLSession = .shared, defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = Date.init) {
         self.store = store
         self.vault = vault
         self.session = session
+        self.defaults = defaults
         self.now = now
+        period = Period(rawValue: defaults.string(forKey: "period") ?? "") ?? .today
         connections = store.loadConnections().map { connection in
             ConnectionState(
                 connection: connection, sites: store.cached([Site].self, Connecting.sitesKey(connection.id)) ?? [],
                 status: vault.token(for: VaultAccount.read(connection.id)) == nil ? .tokenMissing : .ok
             )
         }
+        loadCache()
     }
 
     var isEmpty: Bool { connections.isEmpty }
@@ -35,9 +54,9 @@ final class PhoneModel {
         return RunlightClient(baseURL: state.connection.baseURL, token: token, session: session)
     }
 
-    /// The site in the web dashboard, on today.
+    /// The site in the web dashboard, on the period shown.
     func dashboardURL(_ key: SiteKey) -> URL? {
-        connections.first { $0.id == key.connection }.flatMap { Connecting.dashboardURL(base: $0.connection.baseURL, site: key.site, period: .today) }
+        connections.first { $0.id == key.connection }.flatMap { Connecting.dashboardURL(base: $0.connection.baseURL, site: key.site, period: period) }
     }
 
     // MARK: Connecting
@@ -81,6 +100,7 @@ final class PhoneModel {
             update(id) { $0.status = .tokenMissing }
             return
         }
+        let before = connections.first { $0.id == id }?.status ?? .ok
         update(id) { $0.status = .checking }
         let status: ConnectionStatus
         do {
@@ -95,6 +115,11 @@ final class PhoneModel {
             store.cache(sites, Connecting.sitesKey(id))
             status = .ok
         } catch {
+            // A check cut short, as when SwiftUI swaps the screen that started it, says nothing about the install.
+            if Task.isCancelled {
+                update(id) { $0.status = before }
+                return
+            }
             status = Connecting.status(for: error)
         }
         update(id) { state in
@@ -104,12 +129,15 @@ final class PhoneModel {
         persist()
     }
 
-    /// Asks every install again, side by side.
-    func checkAll() async {
+    /// Asks every install again, side by side. With `skippingFresh`, an install checked in the last
+    /// minute (as one just connected) is left alone.
+    func checkAll(skippingFresh: Bool = false) async {
         refreshing = true
         defer { refreshing = false }
+        let fresh = now().addingTimeInterval(-60)
+        let ids = connections.filter { !skippingFresh || ($0.lastChecked ?? .distantPast) < fresh }.map(\.id)
         await withTaskGroup(of: Void.self) { group in
-            for id in connections.map(\.id) {
+            for id in ids {
                 group.addTask { await self.check(id) }
             }
         }
@@ -121,6 +149,10 @@ final class PhoneModel {
         vault.removeToken(for: VaultAccount.read(id))
         store.removeCache(for: id)
         connections.removeAll { $0.id == id }
+        for period in Period.allCases { snapshots[period] = snapshots[period]?.filter { $0.key.connection != id } }
+        icons = icons.filter { $0.key.connection != id }
+        details = details.filter { $0.key.connection != id }
+        failures = failures.filter { $0.key.connection != id }
         persist()
     }
 
@@ -134,7 +166,7 @@ final class PhoneModel {
         }
     }
 
-    private func update(_ id: UUID, _ change: (inout ConnectionState) -> Void) {
+    func update(_ id: UUID, _ change: (inout ConnectionState) -> Void) {
         guard let index = connections.firstIndex(where: { $0.id == id }) else { return }
         change(&connections[index])
     }

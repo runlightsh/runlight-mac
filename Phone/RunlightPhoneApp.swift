@@ -16,9 +16,10 @@ struct RunlightPhoneApp: App {
 /// The welcome screen until an install is connected, then the sites.
 struct RootView: View {
     @Environment(PhoneModel.self) private var model
+    @State private var path: [SiteKey] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             if model.isEmpty {
                 WelcomeView()
             } else {
@@ -26,6 +27,14 @@ struct RootView: View {
             }
         }
         .animation(.default, value: model.isEmpty)
+        #if DEBUG
+        // `-OpenSite <site id>` opens that site of the first connection once it's there, for the Simulator.
+        .onChange(of: model.connections.first?.sites.count) {
+            guard path.isEmpty, let site = UserDefaults.standard.string(forKey: "OpenSite"), let state = model.connections.first,
+                  state.sites.contains(where: { $0.id == site }) else { return }
+            path = [SiteKey(connection: state.id, site: site)]
+        }
+        #endif
     }
 }
 
