@@ -27,14 +27,10 @@ targets:
       - package: Sparkle
     sources:
       - path: App
+      # Code the iPhone app will share. It must build for iOS: scripts/check.sh type-checks it.
+      - path: Shared
       - path: Models
-        optional: true
-      - path: API
-        optional: true
       - path: Services
-        optional: true
-      - path: Storage
-        optional: true
       - path: Views
       - path: Resources
         excludes:
