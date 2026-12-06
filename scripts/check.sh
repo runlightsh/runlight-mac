@@ -1,6 +1,6 @@
 #!/bin/sh
 # Everything that must pass before a commit: no dashes, the project generates, Shared/ builds for
-# iOS, the app builds, tests pass, and the App Store build builds.
+# iOS, the app builds, tests pass, the App Store build builds, and the iPhone app builds.
 set -eu
 cd "$(dirname "$0")/.."
 scripts/check-dashes.sh
@@ -20,5 +20,12 @@ xcodebuild build \
   -scheme RunlightAppStore \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath build/appstore \
+  -quiet
+# The iPhone app, for the Simulator, in its own folder too.
+xcodebuild build \
+  -project Runlight.xcodeproj \
+  -scheme RunlightPhone \
+  -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath build/phone \
   -quiet
 echo "All checks passed."

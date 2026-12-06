@@ -1,13 +1,17 @@
 // Draws the app icon at every size the asset catalog needs.
 // Run: swift scripts/make-icon.swift Resources/Assets.xcassets/AppIcon.appiconset
+//      swift scripts/make-icon.swift Phone/Assets.xcassets/AppIcon.appiconset --ios
 //
 // The mark sits on a dark zinc squircle on Apple's macOS icon grid (an 824 point body in a 1024
 // canvas, with room for the shadow). The R is lit faintly from above, and the lamp glows.
+// With --ios it draws one opaque 1024 square instead, filled to the edges, since iOS rounds the corners itself.
 
 import AppKit
 import CoreGraphics
 
-let out = CommandLine.arguments.dropFirst().first ?? "Resources/Assets.xcassets/AppIcon.appiconset"
+let arguments = CommandLine.arguments.dropFirst()
+let ios = arguments.contains("--ios")
+let out = arguments.first { !$0.hasPrefix("--") } ?? "Resources/Assets.xcassets/AppIcon.appiconset"
 
 func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
     CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
@@ -26,20 +30,21 @@ func letterPath() -> CGPath {
     return path
 }
 
-func draw(pixels: Int) -> Data {
+func draw(pixels: Int, square: Bool = false) -> Data {
     let size = CGFloat(pixels)
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: (square ? CGImageAlphaInfo.noneSkipLast : CGImageAlphaInfo.premultipliedLast).rawValue)!
     // Work in a 1024 canvas with y pointing down, like the mark.
     ctx.scaleBy(x: size / 1024, y: size / 1024)
     ctx.translateBy(x: 0, y: 1024)
     ctx.scaleBy(x: 1, y: -1)
 
-    let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-    let squircle = CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
+    let body = square ? CGRect(x: 0, y: 0, width: 1024, height: 1024) : CGRect(x: 100, y: 100, width: 824, height: 824)
+    let squircle = square ? CGPath(rect: body, transform: nil) : CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
 
-    // Drop shadow under the body.
+    // Drop shadow under the body, on the Mac only.
     ctx.saveGState()
+    if square { ctx.setFillColor(rgb(0x111113)); ctx.fill(body) }
     ctx.setShadow(offset: CGSize(width: 0, height: 12), blur: 28, color: rgb(0x000000, 0.35))
     ctx.addPath(squircle)
     ctx.setFillColor(rgb(0x18181B))
@@ -51,10 +56,10 @@ func draw(pixels: Int) -> Data {
     ctx.addPath(squircle)
     ctx.clip()
     let bodyGradient = CGGradient(colorsSpace: space, colors: [rgb(0x2E2E33), rgb(0x111113)] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(bodyGradient, start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 924), options: [])
+    ctx.drawLinearGradient(bodyGradient, start: CGPoint(x: 512, y: body.minY), end: CGPoint(x: 512, y: body.maxY), options: [])
 
-    // Mark geometry scaled so the R fills the body comfortably.
-    let scale: CGFloat = 26
+    // Mark geometry scaled so the R fills the body comfortably: larger on the full iOS square.
+    let scale: CGFloat = square ? 31 : 26
     var transform = CGAffineTransform(translationX: 512 - 16 * scale, y: 512 - 16 * scale + 8).scaledBy(x: scale, y: scale)
     let lampCenter = CGPoint(x: 23.6, y: 8.4).applying(transform)
     let lampRadius = 2.6 * scale
@@ -64,8 +69,9 @@ func draw(pixels: Int) -> Data {
     ctx.drawRadialGradient(spill, startCenter: lampCenter, startRadius: 0, endCenter: lampCenter, endRadius: lampRadius * 6.5, options: [])
     ctx.restoreGState()
 
-    // Hairline highlight along the top edge.
+    // Hairline highlight along the top edge, on the Mac only: iOS draws its own edge.
     ctx.saveGState()
+    if square { ctx.clip(to: .zero) }
     ctx.addPath(squircle)
     ctx.clip()
     ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 1.5, dy: 1.5), cornerWidth: 184, cornerHeight: 184, transform: nil))
@@ -118,6 +124,14 @@ func draw(pixels: Int) -> Data {
     let image = ctx.makeImage()!
     let rep = NSBitmapImageRep(cgImage: image)
     return rep.representation(using: .png, properties: [:])!
+}
+
+if ios {
+    try! draw(pixels: 1024, square: true).write(to: URL(fileURLWithPath: "\(out)/icon_1024.png"))
+    let contents = "{\n  \"images\" : [\n    { \"filename\" : \"icon_1024.png\", \"idiom\" : \"universal\", \"platform\" : \"ios\", \"size\" : \"1024x1024\" }\n  ],\n  \"info\" : { \"author\" : \"xcode\", \"version\" : 1 }\n}\n"
+    try! contents.write(toFile: "\(out)/Contents.json", atomically: true, encoding: .utf8)
+    print("Wrote the iOS icon to \(out)")
+    exit(0)
 }
 
 struct Slot { let points: Int; let scale: Int }
