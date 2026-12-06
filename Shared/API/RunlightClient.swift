@@ -67,6 +67,11 @@ struct RunlightClient: Sendable {
         try await get("/api/token")
     }
 
+    /// Deletes this token on the install: how an app signed in with Runlight signs out there.
+    func deleteToken() async throws(RunlightError) {
+        _ = try await data(Request(method: "DELETE", path: "/api/token"))
+    }
+
     // MARK: Reading
 
     func sites() async throws(RunlightError) -> [Site] {

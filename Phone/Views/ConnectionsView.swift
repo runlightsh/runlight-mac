@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The connected installs: how each is doing, and adding another.
 struct ConnectionsView: View {
@@ -50,6 +51,8 @@ struct ConnectionDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var replacing = false
     @State private var confirmingRemove = false
+    @State private var signingIn = false
+    @State private var signInError: ConnectError?
 
     var body: some View {
         if let state = model.connections.first(where: { $0.id == id }) {
@@ -59,6 +62,10 @@ struct ConnectionDetailView: View {
                     LabeledContent("Runlight", value: state.connection.version)
                     LabeledContent("Sites", value: state.sites.count.formatted())
                     LabeledContent("Status") { StatusBadge(status: state.status) }
+                    if let token = state.token {
+                        if let email = token.email { LabeledContent("Signed in as", value: email) }
+                        LabeledContent("Access", value: token.access)
+                    }
                     if let checked = state.lastChecked {
                         LabeledContent("Last checked", value: checked.formatted(.relative(presentation: .named)))
                     }
@@ -72,11 +79,20 @@ struct ConnectionDetailView: View {
                         Label("Check Now", systemImage: "arrow.clockwise")
                     }
                     .disabled(state.status == .checking)
+                    Button(action: signInAgain) {
+                        HStack {
+                            Label("Sign In Again", systemImage: "person.crop.circle.badge.checkmark")
+                            if signingIn { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(signingIn)
                     Button {
                         replacing = true
                     } label: {
                         Label("Replace Token", systemImage: "key")
                     }
+                } footer: {
+                    if let signInError { ErrorText(signInError.message) }
                 }
                 Section {
                     Button(role: .destructive) {
@@ -95,8 +111,23 @@ struct ConnectionDetailView: View {
                     model.remove(id)
                 }
             } message: {
-                Text("Its sites leave this iPhone. The token keeps working on the install until you delete it there.")
+                Text(state.token?.scope == .account
+                     ? "Its sites leave this iPhone, and the app signs out of the install."
+                     : "Its sites leave this iPhone. The token keeps working on the install until you delete it there.")
             }
+        }
+    }
+
+    private func signInAgain() {
+        signingIn = true
+        signInError = nil
+        Task { @MainActor in
+            do throws(ConnectError) {
+                try await model.signInAgain(id, anchor: UIApplication.shared.keyWindowForSheet)
+            } catch {
+                if error != .signInCancelled { signInError = error }
+            }
+            signingIn = false
         }
     }
 }
@@ -183,6 +214,18 @@ struct StatusBadge: View {
         case .ok: Palette.up
         case .checking, .offline: .secondary
         case .tokenRejected, .tokenMissing, .problem: Palette.down
+        }
+    }
+}
+
+extension TokenInfo {
+    /// What the connection may do, in a word or two.
+    var access: String {
+        switch scope {
+        case .read: coversAllSites ? "Reads every site" : "Reads one site"
+        case .manage: coversAllSites ? "Changes every site" : "Changes one site"
+        case .account: (role ?? "owner").capitalized
+        case .embed, .other: scope.rawValue.capitalized
         }
     }
 }

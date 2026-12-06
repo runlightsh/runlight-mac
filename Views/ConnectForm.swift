@@ -1,7 +1,8 @@
+import AppKit
 import SwiftUI
 
-/// The address and token form, in the Add Connection sheet in Settings.
-/// Return moves from the address to the token and then connects.
+/// The Add Connection sheet in Settings: an address, then Sign in with Runlight, or a token pasted in.
+/// Return signs in, or connects with the token once one is pasted.
 struct ConnectForm: View {
     var onConnected: (ConnectionState) -> Void = { _ in }
     var onCancel: (() -> Void)?
@@ -13,6 +14,8 @@ struct ConnectForm: View {
     @State private var address = ""
     @State private var token = ""
     @State private var step: ConnectStep?
+    /// Whether the step under way belongs to signing in, so the right button shows it.
+    @State private var signingIn = false
     @State private var error: ConnectError?
     @State private var shake: CGFloat = 0
     @FocusState private var addressFocused: Bool
@@ -28,10 +31,38 @@ struct ConnectForm: View {
                 text: $address,
                 error: error?.field == .address ? error?.message : nil,
                 focused: $addressFocused,
-                onSubmit: { tokenFocused = true }
+                onSubmit: { if token.isEmpty { signIn() } else { tokenFocused = true } }
             )
+            Button(action: signIn) {
+                HStack(spacing: 6) {
+                    if signingIn && step != nil {
+                        Spinner()
+                            .transition(.opacity.combined(with: .scale))
+                    } else {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                    }
+                    Text(signingIn ? step?.label ?? "Sign In with Runlight" : "Sign In with Runlight")
+                        .contentTransition(.opacity)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(LampButtonStyle())
+            .keyboardShortcut(token.isEmpty ? .defaultAction : nil)
+            .disabled(step != nil)
+            .help("Opens your Runlight in your browser to sign in and allow this app.")
+
+            HStack(spacing: Theme.Space.s) {
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                Text("or paste a token")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+            }
+            .accessibilityHidden(true)
+
             RunlightField(
-                label: "Read-only token",
+                label: "Token",
                 placeholder: "rl_…",
                 text: $token,
                 secure: true,
@@ -57,18 +88,18 @@ struct ConnectForm: View {
                 }
                 Button(action: connect) {
                     HStack(spacing: 6) {
-                        if step != nil {
+                        if step != nil && !signingIn {
                             Spinner()
                                 .transition(.opacity.combined(with: .scale))
                         }
-                        Text(step?.label ?? "Connect")
+                        Text(signingIn ? "Connect" : step?.label ?? "Connect")
                             .contentTransition(.opacity)
                     }
                     .frame(minWidth: 84)
                 }
-                .buttonStyle(LampButtonStyle(compact: true))
-                .keyboardShortcut(.defaultAction)
-                .disabled(step != nil)
+                .buttonStyle(QuietButtonStyle(compact: true))
+                .keyboardShortcut(token.isEmpty ? nil : .defaultAction)
+                .disabled(step != nil || token.isEmpty)
             }
             .animation(Theme.Motion.push, value: step)
         }
@@ -77,6 +108,33 @@ struct ConnectForm: View {
         .onAppear { addressFocused = true }
         .onChange(of: address) { if error?.field == .address { error = nil } }
         .onChange(of: token) { if error?.field == .token { error = nil } }
+    }
+
+    private func signIn() {
+        guard step == nil else { return }
+        error = nil
+        signingIn = true
+        Task { @MainActor in
+            do throws(ConnectError) {
+                let state = try await model.signIn(address: address, anchor: NSApp.keyWindow ?? NSWindow()) { step in
+                    withAnimation(Theme.Motion.push) { self.step = step }
+                }
+                step = nil
+                signingIn = false
+                onConnected(state)
+            } catch {
+                step = nil
+                signingIn = false
+                // Closing the browser's sheet is a change of mind, not something to explain.
+                guard error != .signInCancelled else { return }
+                withAnimation(Theme.Motion.push) { self.error = error }
+                if !reduceMotion {
+                    shake = 0
+                    withAnimation(.easeOut(duration: 0.38)) { shake = 1 }
+                }
+                addressFocused = true
+            }
+        }
     }
 
     private func connect() {

@@ -16,7 +16,9 @@ struct InstallInfo: Codable, Equatable, Sendable {
 }
 
 enum TokenScope: Equatable, Sendable, Codable {
-    case read, manage, embed
+    /// Reads stats. Manage also changes settings, for one site or every site. Embed only opens a CMS's
+    /// dashboard. Account is Sign in with Runlight: it acts as the person who signed in, with their role.
+    case read, manage, embed, account
     case other(String)
 
     init(from decoder: Decoder) throws {
@@ -25,6 +27,7 @@ enum TokenScope: Equatable, Sendable, Codable {
         case "read": .read
         case "manage": .manage
         case "embed": .embed
+        case "account": .account
         default: .other(raw)
         }
     }
@@ -39,18 +42,32 @@ enum TokenScope: Equatable, Sendable, Codable {
         case .read: "read"
         case .manage: "manage"
         case .embed: "embed"
+        case .account: "account"
         case .other(let raw): raw
         }
     }
 }
 
-/// `GET /api/token`: what the token may do. An empty site means every site.
+/// `GET /api/token`: what the token may do. An empty site means every site. A sign-in (the account
+/// scope) also says whose it is and their role: owner, admin, member, or viewer.
 struct TokenInfo: Codable, Equatable, Sendable {
     let scope: TokenScope
     let site: String
+    var role: String?
+    var email: String?
+
+    init(scope: TokenScope, site: String, role: String? = nil, email: String? = nil) {
+        self.scope = scope
+        self.site = site
+        self.role = role
+        self.email = email
+    }
 
     var coversAllSites: Bool { site.isEmpty }
-    var canEdit: Bool { scope == .manage }
+    /// Whether it can change anything: a manage token, or a sign-in by anyone but a viewer.
+    var canEdit: Bool { scope == .manage || (scope == .account && role != "viewer") }
+    /// Whether it can change the install-wide settings: people, tokens, mail, and the rest.
+    var canAdminister: Bool { scope == .account && (role == "owner" || role == "admin") }
 }
 
 // MARK: Sites

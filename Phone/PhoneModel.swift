@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import Observation
 
@@ -77,6 +78,23 @@ final class PhoneModel {
         return state
     }
 
+    /// Signs in to an install with Sign in with Runlight and connects it, as `connect` does with a pasted token.
+    @discardableResult
+    func signIn(address: String, anchor: ASPresentationAnchor, progress: @MainActor (ConnectStep) -> Void = { _ in }) async throws(ConnectError) -> ConnectionState {
+        let found = try await Connecting.signIn(address: address, appName: Self.appName, session: session, anchor: anchor, progress: progress)
+        return try await connect(address: found.baseURL.absoluteString, token: found.token, progress: progress)
+    }
+
+    /// Signs in to a connected install again, as after a new password, and keeps the new token.
+    func signInAgain(_ id: UUID, anchor: ASPresentationAnchor) async throws(ConnectError) {
+        guard let address = connections.first(where: { $0.id == id })?.connection.baseURL.absoluteString else { return }
+        let found = try await Connecting.signIn(address: address, appName: Self.appName, session: session, anchor: anchor)
+        try await replaceToken(id, with: found.token)
+    }
+
+    /// What the install calls this app on its consent page and in its list of tokens.
+    static let appName = "Runlight for iPhone"
+
     /// Gives a connection a new token, after checking it against the same install. The old token
     /// stays until the new one is known to work.
     func replaceToken(_ id: UUID, with token: String) async throws(ConnectError) {
@@ -146,6 +164,10 @@ final class PhoneModel {
     /// Forgets a connection: its token and its cached details. The token itself stays valid on the
     /// install until it's deleted there.
     func remove(_ id: UUID) {
+        // A sign-in is this app's own, so it signs out on the install too rather than linger there.
+        if connections.first(where: { $0.id == id })?.token?.scope == .account, let client = client(for: id) {
+            Task { try? await client.deleteToken() }
+        }
         vault.removeToken(for: VaultAccount.read(id))
         store.removeCache(for: id)
         connections.removeAll { $0.id == id }

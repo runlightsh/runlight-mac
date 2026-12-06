@@ -99,11 +99,19 @@ struct ConnectTests {
         }
     }
 
-    @Test func manageTokenIsTurnedAway() async throws {
+    @Test func aTokenThatCanChangeThingsConnectsToo() async throws {
+        // A manage token and a sign-in read like a read-only token, and also say they may change things.
         let harness = Harness(token: "token-manage")
-        await #expect(throws: ConnectError.manageToken) {
-            try await harness.model().connect(address: harness.server.baseURL.absoluteString, token: "rl_manage")
-        }
+        let state = try await harness.model().connect(address: harness.server.baseURL.absoluteString, token: "rl_manage")
+        #expect(state.token?.scope == .manage)
+        #expect(state.token?.canEdit == true)
+
+        let signedIn = Harness()
+        signedIn.server.on("GET", "/api/token") { _ in .init(status: 200, body: Data(#"{"scope":"account","site":"","role":"admin","email":"jo@example.com"}"#.utf8)) }
+        let account = try await signedIn.model().connect(address: signedIn.server.baseURL.absoluteString, token: "rl_signed_in")
+        #expect(account.token?.scope == .account)
+        #expect(account.token?.email == "jo@example.com")
+        #expect(account.token?.canAdminister == true)
     }
 
     @Test func embedTokenIsTurnedAway() async throws {

@@ -11,7 +11,6 @@ struct ConnectError: Error, Equatable, Sendable {
     static let emptyToken = ConnectError(field: .token, message: "Paste a read-only token.")
     static let notRunlight = ConnectError(field: .address, message: "That address didn't answer like a Runlight install. Check it, including any /runlight on the end.")
     static let tokenRejected = ConnectError(field: .token, message: "Token rejected. Check it was copied whole and hasn't been deleted.")
-    static let manageToken = ConnectError(field: .token, message: "This is a manage token, which changes one site. Connect with a read-only token; manage tokens are added per site later.")
     static let embedToken = ConnectError(field: .token, message: "This is a dashboard key for a CMS plugin. Make a read-only token in Settings, MCP & API.")
     static let installSecret = ConnectError(field: .token, message: "This is the install's own secret, which can change everything. Make a read-only token in Settings, MCP & API instead.")
     static let alreadyConnected = ConnectError(field: .address, message: "This install is already connected. To give it a new token, use Replace Token under Connections.")
@@ -23,15 +22,24 @@ struct ConnectError: Error, Equatable, Sendable {
     static func network(_ error: RunlightError) -> ConnectError {
         ConnectError(field: .address, message: error.message)
     }
+
+    static let signInCancelled = ConnectError(field: .address, message: "Signing in was cancelled.")
+    static let signInDenied = ConnectError(field: .address, message: "Runlight was not allowed to sign in. Try again and choose Allow.")
+    static let olderRunlight = ConnectError(field: .address, message: "This Runlight is older than 0.8.0, which added Sign in with Runlight. Update it, or connect with a token instead.")
+
+    static func signInFailed(_ reason: String) -> ConnectError {
+        ConnectError(field: .address, message: "Signing in didn't work: \(reason)")
+    }
 }
 
 /// The steps of connecting, for the button's label while it works.
 enum ConnectStep: Equatable, Sendable {
-    case finding, checkingToken, loadingSites
+    case finding, signingIn, checkingToken, loadingSites
 
     var label: String {
         switch self {
         case .finding: "Finding Runlight…"
+        case .signingIn: "Signing in…"
         case .checkingToken: "Checking token…"
         case .loadingSites: "Loading sites…"
         }
@@ -121,9 +129,9 @@ enum Connecting {
         } catch {
             throw .network(error)
         }
+        // Reading, changing settings with a manage token, and a sign-in all work; a CMS's dashboard key does not.
         switch tokenInfo.scope {
-        case .read: break
-        case .manage: throw .manageToken
+        case .read, .manage, .account: break
         case .embed: throw .embedToken
         case .other(let scope): throw .scope(scope)
         }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Settings, Connections: every install, how it's doing, and the ways to fix or remove it.
@@ -51,7 +52,7 @@ struct ConnectionsSettingsView: View {
             AddConnectionSheet(done: { model.addingConnection = false })
         }
         .sheet(item: $replacing) { state in
-            SheetFrame(title: "Replace Token", symbol: "key", detail: "Paste a new read-only token for \(state.connection.name). The current one stays until the new one works.") {
+            SheetFrame(title: "Replace Token", symbol: "key", detail: "Paste a new token for \(state.connection.name). The current one stays until the new one works.") {
                 ReplaceTokenForm(state: state, done: { replacing = nil })
             }
         }
@@ -64,7 +65,9 @@ struct ConnectionsSettingsView: View {
                 withAnimation(Theme.Motion.push) { model.remove(state.id) }
             }
         } message: { state in
-            Text("Its \(state.sites.count) \(state.sites.count == 1 ? "site leaves" : "sites leave") Runlight for Mac, and its token is removed from the Keychain. The token keeps working on the install until you delete it there.")
+            Text(state.token?.scope == .account
+                 ? "Its \(state.sites.count) \(state.sites.count == 1 ? "site leaves" : "sites leave") Runlight for Mac, and the app signs out of the install."
+                 : "Its \(state.sites.count) \(state.sites.count == 1 ? "site leaves" : "sites leave") Runlight for Mac, and its token is removed from the Keychain. The token keeps working on the install until you delete it there.")
         }
     }
 }
@@ -76,6 +79,8 @@ private struct ConnectionRow: View {
 
     @Environment(AppModel.self) private var model
     @State private var testedOK = false
+    @State private var signingIn = false
+    @State private var signInError: ConnectError?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -90,6 +95,12 @@ private struct ConnectionRow: View {
                 }
                 Spacer()
                 StatusPill(status: state.status, testedOK: testedOK)
+            }
+            if let signInError {
+                Text(signInError.message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.down)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if case .problem(let message) = state.status {
                 Text(message)
@@ -111,6 +122,19 @@ private struct ConnectionRow: View {
                     Text("Test")
                 }
                 .disabled(state.status == .checking)
+                Button(signingIn ? "Signing In…" : "Sign In Again") {
+                    signingIn = true
+                    signInError = nil
+                    Task { @MainActor in
+                        do throws(ConnectError) {
+                            try await model.signInAgain(state.id, anchor: NSApp.keyWindow ?? NSWindow())
+                        } catch {
+                            if error != .signInCancelled { signInError = error }
+                        }
+                        signingIn = false
+                    }
+                }
+                .disabled(signingIn)
                 Button("Replace Token…", action: replace)
                 Spacer()
                 Button("Remove…", role: .destructive, action: remove)
@@ -123,7 +147,12 @@ private struct ConnectionRow: View {
     private var details: String {
         var parts = ["Runlight \(state.connection.version)", "\(state.sites.count) \(state.sites.count == 1 ? "site" : "sites")"]
         if let token = state.token {
-            parts.append(token.scope == .read ? "read-only token" : "\(token.scope.rawValue) token")
+            switch token.scope {
+            case .read: parts.append("read-only token")
+            case .manage: parts.append(token.coversAllSites ? "manage token for every site" : "manage token")
+            case .account: parts.append("signed in as \(token.email ?? token.role ?? "the owner")")
+            case .embed, .other: parts.append("\(token.scope.rawValue) token")
+            }
         }
         return parts.joined(separator: " · ")
     }
