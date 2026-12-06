@@ -1,5 +1,11 @@
 import Foundation
 
+/// A site's icon as cached: the image bytes, or empty when the site has none, and when it was asked for.
+struct IconEntry: Codable, Equatable, Sendable {
+    var data: Data
+    var checkedAt: Date
+}
+
 /// The last good answers for one site and period, and when each arrived.
 struct SiteSnapshot: Codable, Equatable, Sendable {
     var stats: StatsResponse?

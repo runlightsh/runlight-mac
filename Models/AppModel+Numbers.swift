@@ -1,11 +1,5 @@
 import Foundation
 
-/// A site's icon as cached: the image bytes, or empty when the site has none, and when it was asked for.
-struct IconEntry: Codable, Equatable, Sendable {
-    var data: Data
-    var checkedAt: Date
-}
-
 /// One thing the poller fetches.
 enum Job: Hashable, Sendable {
     case stats(SiteKey, Period)
