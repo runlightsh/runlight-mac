@@ -6,14 +6,11 @@ import SwiftUI
 enum Theme {
     // MARK: Colour
 
-    /// The lamp: Runlight's one accent. Live dots, rises, and the lit corner of the mark.
-    static let lamp = Color(light: 0x16A34A, dark: 0x4ADE80)
-    /// A rise in a number. Slightly deeper than the lamp in light mode so small text stays readable.
-    static let up = Color(light: 0x15803D, dark: 0x4ADE80)
-    /// A fall in a number.
-    static let down = Color(light: 0xB91C1C, dark: 0xF87171)
-    /// The first chart series, for sparklines.
-    static let series = Color(light: 0x2A78D6, dark: 0x3987E5)
+    /// The lamp and the colours for rises, falls, and the first chart series, shared with the iPhone app.
+    static let lamp = Palette.lamp
+    static let up = Palette.up
+    static let down = Palette.down
+    static let series = Palette.series
     /// The popover's surface, laid over the system blur: the dashboard's sheet colours, so dark mode
     /// is a deep near black rather than whatever grey the blur makes of the windows behind.
     static let panel = Color(light: 0xFFFFFF, dark: 0x111113)
@@ -60,16 +57,6 @@ enum Theme {
         /// The panel appearing and going away.
         static let panelIn: TimeInterval = 0.16
         static let panelOut: TimeInterval = 0.10
-    }
-}
-
-extension Color {
-    /// A colour that follows the appearance it is drawn in, given as 0xRRGGBB for each.
-    init(light: UInt32, dark: UInt32) {
-        self.init(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua, .vibrantDark, .vibrantLight]).map { $0 == .darkAqua || $0 == .vibrantDark } ?? false
-            return NSColor(rgb: isDark ? dark : light)
-        })
     }
 }
 

@@ -68,8 +68,8 @@ struct RunlightMark: View {
             .compositingGroup()
             if lit {
                 PathShape(part: .lamp)
-                    .fill(Theme.lamp)
-                    .shadow(color: Theme.lamp.opacity(glowing ? (breathe ? 0.9 : 0.35) : 0), radius: size * (breathe ? 0.14 : 0.08))
+                    .fill(Palette.lamp)
+                    .shadow(color: Palette.lamp.opacity(glowing ? (breathe ? 0.9 : 0.35) : 0), radius: size * (breathe ? 0.14 : 0.08))
             }
         }
         .frame(width: size, height: size)
