@@ -1,6 +1,6 @@
 #!/bin/sh
 # Everything that must pass before a commit: no dashes, the project generates, Shared/ builds for
-# iOS, the app builds, tests pass.
+# iOS, the app builds, tests pass, and the App Store build builds.
 set -eu
 cd "$(dirname "$0")/.."
 scripts/check-dashes.sh
@@ -13,5 +13,12 @@ xcodebuild test \
   -scheme Runlight \
   -destination 'platform=macOS' \
   -derivedDataPath build \
+  -quiet
+# The Mac App Store build, which leaves Sparkle out. Its own folder, since both builds make Runlight.app.
+xcodebuild build \
+  -project Runlight.xcodeproj \
+  -scheme RunlightAppStore \
+  -destination 'platform=macOS,arch=arm64' \
+  -derivedDataPath build/appstore \
   -quiet
 echo "All checks passed."

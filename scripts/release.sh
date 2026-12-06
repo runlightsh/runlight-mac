@@ -135,4 +135,5 @@ cat <<NEXT
   gh release create v$VERSION "$DMG" "$OUT/Runlight.dmg"$DELTAS --repo runlightsh/runlight-mac --title "Runlight for Mac $VERSION" --notes "..."
   cp "$OUT/appcast.xml" ../runlight-website/site/src/root/mac/appcast.xml   (then commit and push the website)
   $CASK_STEP
+  scripts/app-store.sh --upload   (the Mac App Store build of this release, from this commit)
 NEXT

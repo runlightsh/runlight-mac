@@ -72,14 +72,19 @@ struct GeneralSettingsView: View {
             }
             Section {
                 @Bindable var updates = updates
-                Toggle(isOn: $updates.checksAutomatically) {
-                    Text("Check for updates automatically")
-                    Text(updates.lastChecked.map { "Last checked \($0.formatted(date: .abbreviated, time: .shortened))." } ?? "Updates come from runlight.sh, signed so only Runlight's own install.")
+                // The App Store build has no updater: the App Store updates it.
+                if Updates.isBuiltIn {
+                    Toggle(isOn: $updates.checksAutomatically) {
+                        Text("Check for updates automatically")
+                        Text(updates.lastChecked.map { "Last checked \($0.formatted(date: .abbreviated, time: .shortened))." } ?? "Updates come from runlight.sh, signed so only Runlight's own install.")
+                    }
                 }
                 LabeledContent("Version") {
                     HStack(spacing: Theme.Space.s) {
                         Text(Bundle.main.versionDescription).foregroundStyle(.secondary)
-                        Button("Check Now") { updates.checkNow() }
+                        if Updates.isBuiltIn {
+                            Button("Check Now") { updates.checkNow() }
+                        }
                     }
                 }
             }

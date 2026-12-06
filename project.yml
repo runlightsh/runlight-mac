@@ -19,12 +19,13 @@ settings:
     CODE_SIGN_IDENTITY: "Apple Development"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
-targets:
-  Runlight:
+# The Mac app comes in two builds from the same code: Runlight (the DMG and Homebrew, updated by
+# Sparkle) and RunlightAppStore (the Mac App Store, which does its own updating). They share the
+# bundle id, so either one reads the other's settings and Keychain tokens.
+targetTemplates:
+  RunlightApp:
     type: application
     platform: macOS
-    dependencies:
-      - package: Sparkle
     sources:
       - path: App
       # Code the iPhone app will share. It must build for iOS: scripts/check.sh type-checks it.
@@ -34,10 +35,9 @@ targets:
       - path: Views
       - path: Resources
         excludes:
-          - Info.plist
+          - "Info*.plist"
           - "*.entitlements"
     info:
-      path: Resources/Info.plist
       properties:
         CFBundleDisplayName: Runlight
         CFBundleName: Runlight
@@ -47,8 +47,26 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSHumanReadableCopyright: "Runlight is open source."
+        # Only the system's HTTPS, so no export compliance paperwork.
+        ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sh.runlight.mac
+        PRODUCT_NAME: Runlight
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        COMBINE_HIDPI_IMAGES: YES
+targets:
+  Runlight:
+    templates: [RunlightApp]
+    dependencies:
+      - package: Sparkle
+    info:
+      path: Resources/Info.plist
+      properties:
         # Updates: Sparkle reads this feed, checks each update against this key, and installs
         # through its own helper, as a sandboxed app must.
         SUFeedURL: https://runlight.sh/mac/appcast.xml
@@ -65,14 +83,25 @@ targets:
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
         # The dashboard window saves its CSV exports to Downloads.
         com.apple.security.files.downloads.read-write: true
+  RunlightAppStore:
+    templates: [RunlightApp]
+    info:
+      path: Resources/Info-AppStore.plist
+    entitlements:
+      path: Resources/RunlightAppStore.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        # The dashboard window saves its CSV exports to Downloads.
+        com.apple.security.files.downloads.read-write: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: sh.runlight.mac
-        PRODUCT_NAME: Runlight
-        ENABLE_HARDENED_RUNTIME: YES
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        COMBINE_HIDPI_IMAGES: YES
+        # Leaves Sparkle out of the code: see Services/Updates.swift.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) APP_STORE
+      configs:
+        # scripts/app-store.sh archives Release, and Xcode makes the App Store certificate and profile.
+        Release:
+          CODE_SIGN_STYLE: Automatic
   RunlightTests:
     type: bundle.unit-test
     platform: macOS
@@ -101,3 +130,11 @@ schemes:
       config: Debug
       targets:
         - RunlightTests
+  RunlightAppStore:
+    build:
+      targets:
+        RunlightAppStore: all
+    run:
+      config: Debug
+    archive:
+      config: Release

@@ -1,5 +1,7 @@
 import AppKit
+#if !APP_STORE
 import Sparkle
+#endif
 
 /// The menu bar shown while the Settings window is open. It also carries the Edit menu, which is
 /// what makes Command-C, Command-V and friends work in text fields.
@@ -10,7 +12,9 @@ enum MainMenu {
 
         let app = NSMenu(title: "Runlight")
         app.addItem(withTitle: "About Runlight", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        #if !APP_STORE
         app.addItem(withTitle: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "").target = target.updater
+        #endif
         app.addItem(.separator())
         app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.openSettingsFromMenu), keyEquivalent: ",").target = target
         app.addItem(.separator())

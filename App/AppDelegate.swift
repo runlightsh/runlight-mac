@@ -1,5 +1,7 @@
 import AppKit
+#if !APP_STORE
 import Sparkle
+#endif
 import SwiftUI
 import UserNotifications
 
@@ -8,10 +10,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var popover: PopoverController?
     private let model = AppDelegate.makeModel()
+    #if APP_STORE
+    private lazy var settings = SettingsWindowController(model: model, updates: Updates()) { [weak self] url in self?.openDashboard(url) }
+    #else
     private lazy var settings = SettingsWindowController(model: model, updates: Updates(updater: updater.updater)) { [weak self] url in self?.openDashboard(url) }
-    private lazy var dashboards = DashboardWindows(model: model)
-    /// Updates, from the feed on runlight.sh. Not started while tests run.
+    /// Updates, from the feed on runlight.sh. Not started while tests run. The App Store build has
+    /// none, since the App Store updates it.
     lazy var updater = SPUStandardUpdaterController(startingUpdater: !isRunningTests, updaterDelegate: nil, userDriverDelegate: nil)
+    #endif
+    private lazy var dashboards = DashboardWindows(model: model)
 
     /// The app's model. A debug run given `-DemoAddress <url> -DemoToken <token>` (from
     /// scripts/demo/serve.mts) gets a throwaway one instead, with a scratch store, a memory vault,
@@ -54,7 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.startPolling()
         model.connectionRemoved = { [weak self] id in self?.dashboards.close(id) }
         UNUserNotificationCenter.current().delegate = self
+        #if !APP_STORE
         _ = updater
+        #endif
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = "Runlight"
@@ -129,7 +138,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !model.connections.isEmpty { menu.addItem(.separator()) }
         menu.addItem(withTitle: "Settings…", action: #selector(openSettingsFromMenu), keyEquivalent: ",").target = self
+        #if !APP_STORE
         menu.addItem(withTitle: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "").target = updater
+        #endif
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Runlight", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
