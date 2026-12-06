@@ -55,11 +55,6 @@ final class PhoneModel {
         return RunlightClient(baseURL: state.connection.baseURL, token: token, session: session)
     }
 
-    /// The site in the web dashboard, on the period shown.
-    func dashboardURL(_ key: SiteKey) -> URL? {
-        connections.first { $0.id == key.connection }.flatMap { Connecting.dashboardURL(base: $0.connection.baseURL, site: key.site, period: period) }
-    }
-
     // MARK: Connecting
 
     /// Checks an address and a token and, when both are right, saves the connection: the token in

@@ -1,14 +1,12 @@
 import Charts
-import SafariServices
 import SwiftUI
 
 /// One site: its numbers for the period, the period as a chart against the one before, who's on now,
-/// its top pages and sources, its goals, and the full dashboard.
+/// its top pages and sources, and its goals. Everything the dashboard has lives in the app itself.
 struct SiteScreen: View {
     let key: SiteKey
 
     @Environment(PhoneModel.self) private var model
-    @State private var showingDashboard = false
 
     var body: some View {
         @Bindable var model = model
@@ -43,15 +41,6 @@ struct SiteScreen: View {
                             }, empty: "")
                         }
                     }
-                    Button {
-                        showingDashboard = true
-                    } label: {
-                        Label("Open Dashboard", systemImage: "safari")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .disabled(model.dashboardURL(key) == nil)
                 }
                 .padding()
             }
@@ -70,9 +59,6 @@ struct SiteScreen: View {
                     try? await Task.sleep(for: .seconds(15))
                     await model.refreshLive(key)
                 }
-            }
-            .sheet(isPresented: $showingDashboard) {
-                if let url = model.dashboardURL(key) { SafariView(url: url).ignoresSafeArea() }
             }
         } else {
             ContentUnavailableView("This site is no longer on its install", systemImage: "questionmark.circle")
@@ -277,17 +263,4 @@ struct BarList: View {
                 .frame(maxWidth: .infinity)
         }
     }
-}
-
-/// Safari inside the app, for the install's own dashboard and its sign-in.
-struct SafariView: UIViewControllerRepresentable {
-    let url: URL
-
-    func makeUIViewController(context: Context) -> SFSafariViewController {
-        let controller = SFSafariViewController(url: url)
-        controller.preferredControlTintColor = UIColor(Palette.lamp)
-        return controller
-    }
-
-    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }

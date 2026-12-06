@@ -124,6 +124,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # Asked for when someone connects an install at a local address, such as a Runlight on a home server.
+        NSLocalNetworkUsageDescription: Runlight connects to a Runlight install on your local network when you give it a local address.
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
