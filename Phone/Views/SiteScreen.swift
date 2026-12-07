@@ -1,73 +1,112 @@
-import Charts
 import SwiftUI
 
-/// One site: its numbers for the period, the period as a chart against the one before, who's on now,
-/// its top pages and sources, and its goals. Everything the dashboard has lives in the app itself.
+/// One site, as the dashboard shows it: the numbers for the range, a chart of whichever one is picked, who is on
+/// now, and every report the dashboard has, each box with its own tabs. Tapping a row filters the whole screen by it.
 struct SiteScreen: View {
     let key: SiteKey
 
     @Environment(PhoneModel.self) private var model
+    @State private var report: SiteReport?
 
     var body: some View {
-        @Bindable var model = model
-        if let site = model.site(key) {
-            let snapshot = model.snapshot(key)
-            let detail = model.details[key]
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    header(site, detail: detail)
-                    Picker("Period", selection: $model.period) {
-                        ForEach(Period.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    StatGrid(stats: snapshot?.stats?.stats, change: model.summary(key).change, period: model.period)
-                    if let series = snapshot?.series {
-                        Card(title: "Visitors") { VisitorsChart(series: series, period: model.period, now: model.now()) }
-                    }
-                    Card(title: "Now", live: detail?.liveVisitors(at: model.now())) {
-                        BarList(rows: detail?.realtime.map { $0.pages.prefix(5).map { BarList.Row(label: $0.value, value: $0.visitors) } }, empty: "No one is on the site right now")
-                    }
-                    let breakdowns = detail?.breakdowns[model.period]
-                    Card(title: "Top pages") {
-                        BarList(rows: breakdowns.map { $0.pages.map { BarList.Row(label: $0.value, value: $0.visitors) } }, empty: "No pages viewed yet")
-                    }
-                    Card(title: "Top sources") {
-                        BarList(rows: breakdowns.map { $0.sources.map { BarList.Row(label: $0.value.isEmpty ? "Direct" : $0.value, value: $0.visitors) } }, empty: "No visits yet")
-                    }
-                    if let goals = snapshot?.goals, !goals.goals.isEmpty {
-                        Card(title: "Goals") {
-                            BarList(rows: goals.goals.sorted { $0.numbers.conversions > $1.numbers.conversions }.map {
-                                BarList.Row(label: $0.goal.name, value: $0.numbers.conversions, note: NumberText.share($0.numbers.rate))
-                            }, empty: "")
-                        }
-                    }
+        Group {
+            if let site = model.site(key) {
+                if let report {
+                    SiteReportView(site: site, report: report)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding()
+            } else {
+                ContentUnavailableView("This site is no longer on its install", systemImage: "questionmark.circle")
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle(site.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .refreshable {
-                await model.refreshNumbers()
-                await model.refreshDetail(key)
-            }
-            .task(id: model.period) {
-                await model.refreshDetail(key)
-                if model.snapshot(key) == nil { await model.refreshNumbers() }
-                // Who's on now, every 15 seconds while the site is open.
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(15))
-                    await model.refreshLive(key)
-                }
-            }
-        } else {
-            ContentUnavailableView("This site is no longer on its install", systemImage: "questionmark.circle")
+        }
+        .background(Color(.systemGroupedBackground))
+        .task {
+            guard report == nil, let client = model.client(for: key.connection) else { return }
+            let made = SiteReport(key: key, client: client, query: ReportQuery(span: .period(model.period.rawValue)))
+            report = made
+            await made.load()
         }
     }
+}
 
-    private func header(_ site: Site, detail: SiteDetail?) -> some View {
+private struct SiteReportView: View {
+    let site: Site
+    @Bindable var report: SiteReport
+
+    @Environment(PhoneModel.self) private var model
+
+    var body: some View {
+        ScrollViewReader { proxy in
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                SiteHeader(site: site, report: report)
+                ReportControls(report: report)
+                if let failure = report.failure {
+                    Label(failure.message, systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.down)
+                }
+                MetricCards(report: report)
+                Card {
+                    MetricChart(report: report)
+                }
+                LiveBox(report: report)
+                    .id("live")
+                BreakdownBox(report: report, title: "Pages", tabs: [.init("Top", "page"), .init("Entry", "entry"), .init("Exit", "exit")])
+                    .id("pages")
+                BreakdownBox(report: report, title: "Sources", tabs: [.init("Channels", "channel"), .init("Sources", "source"), .init("Referrers", "referrer")])
+                    .id("sources")
+                BreakdownBox(report: report, title: "Locations", tabs: [.init("Countries", "country"), .init("Regions", "region"), .init("Cities", "city")])
+                    .id("locations")
+                RhythmBox(report: report)
+                    .id("rhythm")
+                BreakdownBox(report: report, title: "AI agents", tabs: [.init("Agents", "ai_agent"), .init("Pages", "ai_page")])
+                    .id("ai")
+                BreakdownBox(report: report, title: "Devices", tabs: [.init("Device", "device"), .init("Browser", "browser"), .init("OS", "os"), .init("Screen", "screen"), .init("Language", "language")])
+                    .id("devices")
+                VitalsBox(report: report)
+                    .id("vitals")
+                EventsBox(report: report)
+                    .id("events")
+                BreakdownBox(report: report, title: "Campaigns", tabs: [.init("Campaign", "utm_campaign"), .init("Source", "utm_source"), .init("Medium", "utm_medium"), .init("Content", "utm_content"), .init("Term", "utm_term")])
+                    .id("campaigns")
+                ConversionsBox(report: report)
+                    .id("conversions")
+                LinksBox(report: report)
+                    .id("links")
+            }
+            .padding()
+        }
+        #if DEBUG
+        // `-ScrollTo pages` (or live, sources, rhythm, vitals, and the rest) scrolls there once loaded, for the Simulator.
+        .task {
+            guard let target = UserDefaults.standard.string(forKey: "ScrollTo") else { return }
+            try? await Task.sleep(for: .seconds(4))
+            proxy.scrollTo(target, anchor: .top)
+        }
+        #endif
+        }
+        .refreshable { await report.load() }
+        .navigationTitle(site.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            // Who is on the site now, every 15 seconds while it is open.
+            while !Task.isCancelled {
+                await report.refreshLive()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
+}
+
+private struct SiteHeader: View {
+    let site: Site
+    let report: SiteReport
+
+    var body: some View {
         HStack(spacing: 14) {
-            SiteIconView(key: key, site: site, size: 48)
+            SiteIconView(key: report.key, site: site, size: 48)
             VStack(alignment: .leading, spacing: 3) {
                 Text(site.name)
                     .font(.title2.weight(.bold))
@@ -79,188 +118,176 @@ struct SiteScreen: View {
                 }
             }
             Spacer()
+            if let live = report.realtime?.visitors {
+                LivePill(count: live)
+            }
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-/// Visitors, visits, pageviews, bounce rate, and the average visit.
-private struct StatGrid: View {
-    let stats: Stats?
-    let change: Double?
-    let period: Period
+/// "3 here now", with the lamp lit while anyone is.
+struct LivePill: View {
+    let count: Int
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            cell("Visitors", stats.map { NumberText.compact($0.visitors) }, change: change)
-            cell("Visits", stats.map { NumberText.compact($0.visits) })
-            cell("Pageviews", stats.map { NumberText.compact($0.pageviews) })
-            cell("Bounce rate", stats.map { NumberText.share($0.bounceRate) })
-            cell("Avg. visit", stats.map { NumberText.duration($0.visitDuration) })
-        }
-        .animation(.default, value: stats)
-    }
-
-    private func cell(_ title: String, _ value: String?, change: Double? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Text(value ?? "…")
-                .font(.system(.title3, design: .rounded).weight(.semibold))
+        HStack(spacing: 5) {
+            Circle().fill(count > 0 ? Palette.lamp : Color.secondary).frame(width: 7, height: 7)
+            Text("\(count.formatted(.number)) here now")
+                .font(.footnote.weight(.semibold))
                 .monospacedDigit()
                 .contentTransition(.numericText())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            ChangeText(change: change)
-                .font(.caption.weight(.medium))
         }
-        .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title), \(value ?? "loading")")
-        .accessibilityValue(NumberText.spokenChange(change, period: period))
+        .foregroundStyle(count > 0 ? AnyShapeStyle(Palette.up) : AnyShapeStyle(.secondary))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(Color(.secondarySystemGroupedBackground)))
+        .animation(.default, value: count)
     }
 }
 
-/// The period's visitors as a line, over a faint line of the period before, lined up by position.
-private struct VisitorsChart: View {
-    let series: SeriesResponse
-    let period: Period
-    let now: Date
-
-    private struct Point: Identifiable {
-        let date: Date
-        let visitors: Int
-        let previous: Bool
-        var id: String { "\(previous)-\(date.timeIntervalSince1970)" }
-    }
+/// The period, what it is compared with, and the filters, as the dashboard's top bar has them.
+private struct ReportControls: View {
+    @Bindable var report: SiteReport
+    @State private var choosingDates = false
 
     var body: some View {
-        let points = series.points.filter { $0.start <= now }.map { Point(date: $0.start, visitors: $0.visitors, previous: false) }
-        let previous = (series.previous ?? []).enumerated().compactMap { index, point in
-            index < series.points.count ? Point(date: series.points[index].start, visitors: point.visitors, previous: true) : nil
-        }
-        Chart {
-            ForEach(previous) { point in
-                LineMark(x: .value("Time", point.date), y: .value("Visitors", point.visitors), series: .value("Series", "Before"))
-                    .foregroundStyle(Color.primary.opacity(0.28))
-                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-                    .interpolationMethod(.monotone)
-            }
-            ForEach(points) { point in
-                AreaMark(x: .value("Time", point.date), y: .value("Visitors", point.visitors), series: .value("Series", "Now"))
-                    .foregroundStyle(LinearGradient(colors: [Palette.series.opacity(0.25), Palette.series.opacity(0)], startPoint: .top, endPoint: .bottom))
-                    .interpolationMethod(.monotone)
-                LineMark(x: .value("Time", point.date), y: .value("Visitors", point.visitors), series: .value("Series", "Now"))
-                    .foregroundStyle(Palette.series)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .interpolationMethod(.monotone)
-            }
-        }
-        .chartXScale(domain: (series.points.first?.start ?? now)...(series.points.last?.start ?? now))
-        .chartXAxis {
-            if period == .today {
-                AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
-                    AxisGridLine()
-                    AxisValueLabel(format: .dateTime.hour())
-                }
-            } else {
-                AxisMarks(values: .stride(by: .day, count: period == .sevenDays ? 1 : 7)) { _ in
-                    AxisGridLine()
-                    AxisValueLabel(format: .dateTime.month(.abbreviated).day())
-                }
-            }
-        }
-        .frame(height: 180)
-        .accessibilityLabel("Visitors over \(period == .today ? "today" : "the last \(period.title)")")
-    }
-}
-
-/// A titled panel on the site screen.
-private struct Card<Content: View>: View {
-    let title: String
-    var live: Int?
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.headline)
-                if let live {
-                    Circle().fill(live > 0 ? Palette.lamp : Color.secondary).frame(width: 7, height: 7)
-                    Text(live == 1 ? "1 here now" : "\(live.formatted(.number)) here now")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(live > 0 ? AnyShapeStyle(Palette.up) : AnyShapeStyle(.secondary))
-                        .contentTransition(.numericText())
-                }
-            }
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-    }
-}
-
-/// Labels with a count each and a bar behind each in proportion to the largest.
-struct BarList: View {
-    struct Row: Identifiable {
-        let label: String
-        let value: Int
-        var note: String?
-        var id: String { label }
-    }
-
-    let rows: [Row]?
-    let empty: String
-
-    var body: some View {
-        if let rows {
-            if rows.isEmpty {
-                Text(empty)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                let peak = max(rows.map(\.value).max() ?? 1, 1)
-                VStack(spacing: 6) {
-                    ForEach(rows) { row in
-                        HStack(spacing: 10) {
-                            Text(row.label)
-                                .font(.subheadline)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(alignment: .leading) {
-                                    GeometryReader { geometry in
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(Palette.series.opacity(0.14))
-                                            .frame(width: max(4, geometry.size.width * CGFloat(row.value) / CGFloat(peak)))
-                                    }
-                                }
-                            if let note = row.note {
-                                Text(note)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                            Text(row.value.formatted(.number))
-                                .font(.subheadline.weight(.semibold))
-                                .monospacedDigit()
-                                .frame(minWidth: 36, alignment: .trailing)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(ReportQuery.periods, id: \.id) { period in
+                        Button {
+                            report.query.span = .period(period.id)
+                        } label: {
+                            if case .period(period.id) = report.query.span { Label(period.title, systemImage: "checkmark") } else { Text(period.title) }
                         }
-                        .accessibilityElement(children: .combine)
+                    }
+                    Divider()
+                    Button("Choose dates…") { choosingDates = true }
+                } label: {
+                    Label(report.query.title, systemImage: "calendar")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                Menu {
+                    Picker("Compare", selection: $report.query.compare) {
+                        Text("Previous period").tag("previous")
+                        Text("Same time last year").tag("year")
+                        Text("No comparison").tag("off")
+                    }
+                } label: {
+                    Label(compareTitle, systemImage: "arrow.left.arrow.right")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                Spacer(minLength: 0)
+                if report.loading { ProgressView() }
+            }
+            if !report.query.filters.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(report.query.filters) { filter in
+                            Button {
+                                report.removeFilter(filter)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text("\(DimensionText.title(filter.dimension)) \(filter.op == "is" ? "is" : filter.op == "not" ? "is not" : "contains") \(DimensionText.label(filter.value, dimension: filter.dimension))")
+                                        .lineLimit(1)
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                }
+                                .font(.subheadline)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Remove the filter \(DimensionText.title(filter.dimension)) \(filter.value)")
+                        }
                     }
                 }
             }
-        } else {
-            ProgressView()
-                .frame(maxWidth: .infinity)
         }
+        .sheet(isPresented: $choosingDates) { DateRangeSheet(report: report) }
+    }
+
+    private var compareTitle: String {
+        switch report.query.compare {
+        case "year": "Last year"
+        case "off": "No comparison"
+        default: "Previous"
+        }
+    }
+}
+
+/// Two dates to report on, both included.
+private struct DateRangeSheet: View {
+    let report: SiteReport
+    @Environment(\.dismiss) private var dismiss
+    @State private var from = Calendar.current.date(byAdding: .day, value: -6, to: .now) ?? .now
+    @State private var to = Date.now
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                DatePicker("From", selection: $from, in: ...to, displayedComponents: .date)
+                DatePicker("To", selection: $to, in: from...Date.now, displayedComponents: .date)
+            }
+            .navigationTitle("Choose Dates")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Show") {
+                        let day = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
+                        report.query.span = .dates(from: from.formatted(day), to: to.formatted(day))
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+/// The six numbers, each with its change against the comparison. The one tapped is the one the chart shows.
+private struct MetricCards: View {
+    @Bindable var report: SiteReport
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            ForEach(ReportMetric.allCases) { metric in
+                card(metric)
+            }
+        }
+    }
+
+    private func card(_ metric: ReportMetric) -> some View {
+        let now = report.stats.map { metric.value($0.stats) }
+        let before = report.stats?.previous.map { metric.value($0) }
+        let change = now.flatMap { value in before.flatMap { $0 > 0 ? (value - $0) / $0 : nil } }
+        let selected = report.metric == metric
+        return Button {
+            report.metric = metric
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(metric.title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(now.map(metric.text) ?? "…")
+                    .font(.system(.title3, design: .rounded).weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(.primary)
+                ChangeText(change: change, risingIsGood: metric.risingIsGood)
+                    .font(.caption.weight(.medium))
+            }
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Palette.series : .clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(metric.title), \(now.map(metric.text) ?? "loading")")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

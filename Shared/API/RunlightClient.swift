@@ -128,6 +128,8 @@ struct RunlightClient: Sendable {
         var method: String
         var path: String
         var query: [String: String] = [:]
+        /// Parameters that repeat, such as one `filter` for each filter, sent after the others.
+        var repeated: [URLQueryItem] = []
         var body: Data?
     }
 
@@ -155,8 +157,8 @@ struct RunlightClient: Sendable {
         var base = parts.percentEncodedPath
         while base.hasSuffix("/") { base.removeLast() }
         parts.percentEncodedPath = base + request.path
-        if !request.query.isEmpty {
-            parts.queryItems = request.query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        if !request.query.isEmpty || !request.repeated.isEmpty {
+            parts.queryItems = request.query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } + request.repeated
         }
         var urlRequest = URLRequest(url: parts.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         urlRequest.httpMethod = request.method

@@ -162,6 +162,15 @@ struct BreakdownRow: Codable, Equatable, Sendable {
     var pageviews: Int?
     var bounceRate: Double?
     var visitDuration: Double?
+    /// Pages: the average time on the page in milliseconds, and how far down it people scrolled, in percent.
+    var timeOnPage: Double?
+    var scrollDepth: Double?
+    /// AI agents: how many pages the agent fetched, and whether those fetches came from addresses its company
+    /// does not publish, which is why one agent can have two rows.
+    var fetches: Int?
+    var claimed: Bool?
+    /// Events: how many times the event was sent.
+    var events: Int?
 }
 
 struct BreakdownResponse: Codable, Equatable, Sendable {
@@ -191,6 +200,7 @@ struct RecentActivity: Codable, Equatable, Sendable {
     var city: String?
     var source: String?
     var device: String?
+    var browser: String?
 }
 
 /// The last five minutes, with pageviews for each of the last thirty.
@@ -199,6 +209,9 @@ struct Realtime: Codable, Equatable, Sendable {
     let pages: [ValueCount]
     let sources: [ValueCount]
     var countries: [ValueCount]?
+    var devices: [ValueCount]?
+    /// With `cities=1`: the cities people are in now.
+    var cities: [RealtimeCity]?
     var minutes: [Int]?
     var recent: [RecentActivity]?
 }
