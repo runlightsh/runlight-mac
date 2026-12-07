@@ -189,7 +189,9 @@ while (await rl.buildRollups()) { /* Catch up before reading. */ }
 for (const [i, site] of SITES.entries()) {
   if (site.goal) await must("POST", `/api/goals?site=${ids[i]}`, { name: site.goal.name, kind: "event", match: site.goal.event, valueMode: "none" });
 }
-const read = (await must("POST", "/api/tokens", { name: "Mac app demo", site: "", scope: "read" })).secret as string;
+// DEMO_SCOPE=manage makes a token that can also add and change goals, funnels, and links, for trying the editors.
+const scope = process.env.DEMO_SCOPE === "manage" ? "manage" : "read";
+const read = (await must("POST", "/api/tokens", { name: "Mac app demo", site: "", scope })).secret as string;
 
 const server = createServer(async (req, res) => {
   try {

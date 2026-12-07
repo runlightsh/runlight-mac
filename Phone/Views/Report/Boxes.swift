@@ -1,17 +1,22 @@
 import Charts
 import SwiftUI
 
-/// A titled panel, as each of the dashboard's boxes is.
+/// A titled panel, as each of the dashboard's boxes is: white on the grey page, with a thin border.
 struct Card<Content: View>: View {
     var title: String?
     var trailing: AnyView?
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if title != nil || trailing != nil {
-                HStack(spacing: 8) {
-                    if let title { Text(title).font(.headline) }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let title {
+                        Text(title)
+                            .font(.headline)
+                            .foregroundStyle(Dash.ink)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     Spacer(minLength: 0)
                     trailing
                 }
@@ -19,43 +24,66 @@ struct Card<Content: View>: View {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: Dash.radius, style: .continuous).fill(Dash.card))
+        .overlay(RoundedRectangle(cornerRadius: Dash.radius, style: .continuous).strokeBorder(Dash.line))
+        .shadow(color: .black.opacity(0.03), radius: 1, y: 1)
     }
 }
 
-/// Labels with a count each and a bar behind each in proportion to the largest. A row can be tapped.
+/// Rows of labels and counts under small column headings, each with a grey bar behind it in proportion to the
+/// largest, as the dashboard's lists are. A row can be tapped.
 struct BarList: View {
     struct Row: Identifiable {
         let id: String
         let label: String
         let value: Int
+        /// A second column, such as a page's time or a goal's rate.
         var note: String?
         var flag: String?
+        /// The row's colour in a share strip above, shown as a small square.
+        var color: Color?
+        /// Smaller text after the label, such as a goal's revenue.
+        var aside: String?
         var action: (@MainActor () -> Void)?
     }
 
     let rows: [Row]?
     let empty: String
+    var columns: (label: String, note: String?, value: String)?
 
     var body: some View {
         if let rows {
             if rows.isEmpty {
                 Text(empty)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Dash.faint)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 6)
             } else {
                 let peak = max(rows.map(\.value).max() ?? 1, 1)
-                VStack(spacing: 6) {
+                VStack(spacing: 5) {
+                    if let columns {
+                        HStack(spacing: 10) {
+                            Text(columns.label).frame(maxWidth: .infinity, alignment: .leading)
+                            if let note = columns.note { Text(note).frame(minWidth: 44, alignment: .trailing) }
+                            Text(columns.value).frame(minWidth: 52, alignment: .trailing)
+                        }
+                        .font(.caption2.weight(.medium))
+                        .tracking(0.8)
+                        .textCase(.uppercase)
+                        .foregroundStyle(Dash.faint)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 2)
+                        .accessibilityHidden(true)
+                    }
                     ForEach(rows) { row in
                         Button {
                             row.action?()
                         } label: {
                             line(row, peak: peak)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(BarRowStyle())
                         .disabled(row.action == nil)
                     }
                 }
@@ -67,36 +95,51 @@ struct BarList: View {
 
     private func line(_ row: Row, peak: Int) -> some View {
         HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                if let flag = row.flag { Text(flag) }
+            HStack(spacing: 7) {
+                if let color = row.color { RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 9, height: 9) }
+                if let flag = row.flag { Text(flag).font(.footnote) }
                 Text(row.label)
+                    .foregroundStyle(Dash.ink)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
+                if let aside = row.aside {
+                    Text(aside).font(.footnote).foregroundStyle(Dash.faint).lineLimit(1)
+                }
             }
             .font(.subheadline)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 31, alignment: .leading)
             .background(alignment: .leading) {
                 GeometryReader { geometry in
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Palette.series.opacity(0.14))
-                        .frame(width: max(4, geometry.size.width * CGFloat(row.value) / CGFloat(peak)))
+                        .fill(Dash.bar)
+                        .frame(width: max(6, geometry.size.width * CGFloat(row.value) / CGFloat(peak)))
                 }
             }
             if let note = row.note {
                 Text(note)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline)
+                    .foregroundStyle(Dash.muted)
                     .monospacedDigit()
+                    .frame(minWidth: 44, alignment: .trailing)
             }
             Text(NumberText.compact(row.value))
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Dash.ink)
                 .monospacedDigit()
-                .frame(minWidth: 40, alignment: .trailing)
+                .frame(minWidth: 52, alignment: .trailing)
         }
+        .padding(.trailing, 10)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A row that darkens a little while pressed.
+private struct BarRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(configuration.isPressed ? Dash.barHover.opacity(0.6) : .clear))
     }
 }
 
@@ -120,22 +163,24 @@ struct BreakdownBox: View {
 
     var body: some View {
         let current = tab ?? tabs[0]
+        let rows = report.rows(for: current.dimension)
         Card(title: title) {
             if tabs.count > 1 {
-                Picker(title, selection: Binding(get: { current }, set: { tab = $0 })) {
-                    ForEach(tabs, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                DashTabs(tabs: tabs.map { ($0.title, $0) }, selection: Binding(get: { current }, set: { tab = $0 }))
             }
-            BarList(rows: report.rows(for: current.dimension).map { BreakdownRows.rows($0.prefix(8), dimension: current.dimension, report: report) },
-                    empty: "Nothing in this range yet")
-            if (report.rows(for: current.dimension)?.count ?? 0) >= 8 {
+            if BreakdownRows.shared(current.dimension), let rows, !rows.isEmpty {
+                ShareStrip(parts: rows.prefix(8).map { .init(id: $0.value, label: DimensionText.label($0.value, dimension: current.dimension), value: Double($0.visitors)) })
+            }
+            BarList(rows: rows.map { BreakdownRows.rows($0.prefix(8), dimension: current.dimension, report: report) },
+                    empty: "Nothing in this range yet",
+                    columns: BreakdownRows.columns(current))
+            if (rows?.count ?? 0) >= 8 {
                 NavigationLink {
-                    FullBreakdownList(report: report, title: "\(title): \(current.title)", dimension: current.dimension)
+                    FullBreakdownList(report: report, title: "\(title): \(current.title)", tab: current)
                 } label: {
-                    Label("Show more", systemImage: "list.bullet")
-                        .font(.subheadline.weight(.medium))
+                    Label("Show more", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
+                .buttonStyle(.dash)
             }
         }
         .task(id: current.dimension) { await report.want(current.dimension) }
@@ -145,24 +190,35 @@ struct BreakdownBox: View {
 /// Turns a dimension's rows into bar rows: the number each shows, its label and flag, and the filter it applies.
 @MainActor
 enum BreakdownRows {
-    static func rows(_ rows: some Sequence<BreakdownRow>, dimension: String, report: SiteReport) -> [BarList.Row] {
-        rows.map { row(for: $0, dimension: dimension, report: report) }
+    /// Dimensions the dashboard draws a share strip for, with a coloured square on each row.
+    static func shared(_ dimension: String) -> Bool { dimension == "channel" || dimension == "device" }
+
+    static func columns(_ tab: BoxTab) -> (label: String, note: String?, value: String) {
+        let page = tab.dimension == "page" || tab.dimension == "entry" || tab.dimension == "exit"
+        let fetched = tab.dimension == "ai_agent" || tab.dimension == "ai_page"
+        return (tab.title, page ? "Time" : nil, fetched ? "Fetches" : tab.dimension == "event" ? "Events" : "Visitors")
     }
 
-    private static func row(for row: BreakdownRow, dimension: String, report: SiteReport) -> BarList.Row {
+    static func rows(_ rows: some Sequence<BreakdownRow>, dimension: String, report: SiteReport) -> [BarList.Row] {
+        rows.enumerated().map { index, row in self.row(for: row, index: index, dimension: dimension, report: report) }
+    }
+
+    private static func row(for row: BreakdownRow, index: Int, dimension: String, report: SiteReport) -> BarList.Row {
         let fetched = dimension == "ai_agent" || dimension == "ai_page"
         let value: Int = fetched ? (row.fetches ?? row.visitors) : dimension == "event" ? (row.events ?? row.visitors) : row.visitors
         var label: String = DimensionText.label(row.value, dimension: dimension)
         if row.claimed == true { label += " (claimed)" }
         let id: String = row.value + (row.claimed == true ? ":claimed" : "")
         let flag: String? = dimension == "country" ? DimensionText.flag(row.value) : nil
+        let note: String? = row.timeOnPage.map { NumberText.duration($0) }
+        let color: Color? = shared(dimension) && index < 8 ? Dash.series[index] : nil
         var action: (@MainActor () -> Void)?
         if DimensionText.filterable(dimension) {
             // Entry and exit pages are pages, so they filter by page.
             let filter = ReportFilter(dimension: dimension == "entry" || dimension == "exit" ? "page" : dimension, value: row.value)
             action = { report.addFilter(filter) }
         }
-        return BarList.Row(id: id, label: label, value: value, note: nil, flag: flag, action: action)
+        return BarList.Row(id: id, label: label, value: value, note: note, flag: flag, color: color, action: action)
     }
 }
 
@@ -170,7 +226,7 @@ enum BreakdownRows {
 struct FullBreakdownList: View {
     let report: SiteReport
     let title: String
-    let dimension: String
+    let tab: BoxTab
     @Environment(\.dismiss) private var dismiss
     @State private var rows: [BreakdownRow] = []
     @State private var page = 1
@@ -179,12 +235,12 @@ struct FullBreakdownList: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                BarList(rows: BreakdownRows.rows(rows, dimension: dimension, report: report).map { row in
+            Card {
+                BarList(rows: BreakdownRows.rows(rows, dimension: tab.dimension, report: report).map { row in
                     var tapped = row
                     if let action = row.action { tapped.action = { action(); dismiss() } }
                     return tapped
-                }, empty: "Nothing in this range yet")
+                }, empty: "Nothing in this range yet", columns: BreakdownRows.columns(tab))
                 if let failure { ErrorText(failure.message) }
                 if !done {
                     ProgressView()
@@ -194,14 +250,14 @@ struct FullBreakdownList: View {
             }
             .padding()
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Dash.page)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private func next() async {
         do throws(RunlightError) {
-            let found = try await report.more(dimension, page: page)
+            let found = try await report.more(tab.dimension, page: page)
             rows += found
             if found.count < 100 { done = true } else { page += 1 }
         } catch {
@@ -275,7 +331,6 @@ struct MetricChart: View {
     var body: some View {
         let metric = report.metric
         VStack(alignment: .leading, spacing: 10) {
-            Text(metric.title).font(.headline)
             if let series = report.series {
                 let now = Date()
                 let points = series.points.filter { $0.start <= now }.compactMap { p in metric.value(p).map { Point(date: p.start, value: $0, before: false) } }
@@ -286,25 +341,30 @@ struct MetricChart: View {
                 Chart {
                     ForEach(previous) { point in
                         LineMark(x: .value("Time", point.date), y: .value(metric.title, point.value), series: .value("Series", "Before"))
-                            .foregroundStyle(Color.primary.opacity(0.28))
+                            .foregroundStyle(Dash.faint.opacity(0.7))
                             .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
                             .interpolationMethod(.monotone)
                     }
                     ForEach(points) { point in
                         AreaMark(x: .value("Time", point.date), y: .value(metric.title, point.value), series: .value("Series", "Now"))
-                            .foregroundStyle(LinearGradient(colors: [Palette.series.opacity(0.25), Palette.series.opacity(0)], startPoint: .top, endPoint: .bottom))
+                            .foregroundStyle(LinearGradient(colors: [Dash.s1.opacity(0.25), Dash.s1.opacity(0)], startPoint: .top, endPoint: .bottom))
                             .interpolationMethod(.monotone)
                         LineMark(x: .value("Time", point.date), y: .value(metric.title, point.value), series: .value("Series", "Now"))
-                            .foregroundStyle(Palette.series)
+                            .foregroundStyle(Dash.s1)
                             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
                             .interpolationMethod(.monotone)
                     }
                 }
                 .chartXScale(domain: (series.points.first?.start ?? now)...(series.points.last?.start ?? now))
                 .chartYAxis {
-                    AxisMarks { value in
-                        AxisGridLine()
-                        AxisValueLabel { if let number = value.as(Double.self) { Text(metric.text(number)) } }
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(Dash.line)
+                        AxisValueLabel { if let number = value.as(Double.self) { Text(metric.text(number)).foregroundStyle(Dash.faint) } }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                        AxisValueLabel().foregroundStyle(Dash.faint)
                     }
                 }
                 .frame(height: 190)

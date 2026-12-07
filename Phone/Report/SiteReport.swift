@@ -84,10 +84,46 @@ final class SiteReport {
     /// The dimensions the boxes are showing, fetched again whenever the query changes.
     private var wanted: Set<String> = []
 
-    init(key: SiteKey, client: RunlightClient, query: ReportQuery) {
+    /// Whether this connection may add and change goals, funnels, and links.
+    let canEdit: Bool
+
+    init(key: SiteKey, client: RunlightClient, query: ReportQuery, canEdit: Bool = false) {
         self.key = key
         self.client = client
         self.query = query
+        self.canEdit = canEdit
+    }
+
+    // MARK: Changes. Each reloads the screen once the install has it.
+
+    func saveGoal(id: String?, _ input: GoalInput) async throws(RunlightError) {
+        try await client.saveGoal(site: key.site, id: id, input)
+        await load()
+    }
+
+    func deleteGoal(id: String) async throws(RunlightError) {
+        try await client.deleteGoal(site: key.site, id: id)
+        await load()
+    }
+
+    func saveFunnel(id: String?, _ input: FunnelInput) async throws(RunlightError) {
+        try await client.saveFunnel(site: key.site, id: id, input)
+        await load()
+    }
+
+    func deleteFunnel(id: String) async throws(RunlightError) {
+        try await client.deleteFunnel(site: key.site, id: id)
+        await load()
+    }
+
+    func saveLink(id: String?, _ input: LinkInput) async throws(RunlightError) {
+        try await client.saveLink(site: key.site, id: id, input)
+        await load()
+    }
+
+    func deleteLink(id: String) async throws(RunlightError) {
+        try await client.deleteLink(site: key.site, id: id)
+        await load()
     }
 
     /// Fetches every report for the query, side by side.

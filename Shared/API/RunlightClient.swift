@@ -137,6 +137,11 @@ struct RunlightClient: Sendable {
         try await Self.send(Request(method: "GET", path: path, query: query), baseURL: baseURL, token: token, session: session)
     }
 
+    /// Sends a change and ignores the answer's body, which a delete leaves empty.
+    func change(_ request: Request) async throws(RunlightError) {
+        _ = try await Self.perform(request, baseURL: baseURL, token: token, session: session)
+    }
+
     private func data(_ request: Request) async throws(RunlightError) -> Data {
         try await Self.perform(request, baseURL: baseURL, token: token, session: session)
     }

@@ -156,6 +156,17 @@ final class PhoneModel {
         }
     }
 
+    /// Whether a connection's token may add and change goals, funnels, and links: a manage token, or a sign-in
+    /// by anyone above a viewer. The install has the last word and answers 403 otherwise.
+    func canEdit(_ id: UUID) -> Bool {
+        guard let info = connections.first(where: { $0.id == id })?.token else { return false }
+        switch info.scope {
+        case .manage: return true
+        case .account: return info.role != "viewer"
+        default: return false
+        }
+    }
+
     /// Forgets a connection: its token and its cached details. The token itself stays valid on the
     /// install until it's deleted there.
     func remove(_ id: UUID) {

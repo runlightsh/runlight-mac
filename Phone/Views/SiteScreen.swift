@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 /// One site, as the dashboard shows it: the numbers for the range, a chart of whichever one is picked, who is on
@@ -20,10 +21,10 @@ struct SiteScreen: View {
                 ContentUnavailableView("This site is no longer on its install", systemImage: "questionmark.circle")
             }
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Dash.page)
         .task {
             guard report == nil, let client = model.client(for: key.connection) else { return }
-            let made = SiteReport(key: key, client: client, query: ReportQuery(span: .period(model.period.rawValue)))
+            let made = SiteReport(key: key, client: client, query: ReportQuery(span: .period(model.period.rawValue)), canEdit: model.canEdit(key.connection))
             report = made
             await made.load()
         }
@@ -33,63 +34,53 @@ struct SiteScreen: View {
 private struct SiteReportView: View {
     let site: Site
     @Bindable var report: SiteReport
-
-    @Environment(PhoneModel.self) private var model
+    @State private var showingLive = false
 
     var body: some View {
         ScrollViewReader { proxy in
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                SiteHeader(site: site, report: report)
-                ReportControls(report: report)
-                if let failure = report.failure {
-                    Label(failure.message, systemImage: "exclamationmark.triangle")
-                        .font(.subheadline)
-                        .foregroundStyle(Palette.down)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    SiteHeader(site: site, report: report, openLive: { showingLive = true })
+                    ReportControls(report: report)
+                    if let failure = report.failure {
+                        Label(failure.message, systemImage: "exclamationmark.triangle")
+                            .font(.subheadline)
+                            .foregroundStyle(Dash.poor)
+                    }
+                    Headline(report: report)
+                    MetricCards(report: report)
+                    Card {
+                        MetricChart(report: report)
+                    }
+                    LiveBox(report: report, openLive: { showingLive = true }).id("live")
+                    BreakdownBox(report: report, title: "Pages", tabs: [.init("Top", "page"), .init("Entry", "entry"), .init("Exit", "exit")]).id("pages")
+                    BreakdownBox(report: report, title: "Sources", tabs: [.init("Channels", "channel"), .init("Sources", "source"), .init("Referrers", "referrer")]).id("sources")
+                    BreakdownBox(report: report, title: "Locations", tabs: [.init("Countries", "country"), .init("Regions", "region"), .init("Cities", "city")]).id("locations")
+                    RhythmBox(report: report).id("rhythm")
+                    BreakdownBox(report: report, title: "AI agents", tabs: [.init("Agents", "ai_agent"), .init("Pages", "ai_page")]).id("ai")
+                    BreakdownBox(report: report, title: "Devices", tabs: [.init("Device", "device"), .init("Browser", "browser"), .init("OS", "os"), .init("Screen", "screen"), .init("Language", "language")]).id("devices")
+                    VitalsBox(report: report).id("vitals")
+                    EventsBox(report: report).id("events")
+                    BreakdownBox(report: report, title: "Campaigns", tabs: [.init("Campaign", "utm_campaign"), .init("Source", "utm_source"), .init("Medium", "utm_medium"), .init("Content", "utm_content"), .init("Term", "utm_term")]).id("campaigns")
+                    LinksBox(report: report).id("links")
+                    ConversionsBox(report: report).id("conversions")
                 }
-                MetricCards(report: report)
-                Card {
-                    MetricChart(report: report)
-                }
-                LiveBox(report: report)
-                    .id("live")
-                BreakdownBox(report: report, title: "Pages", tabs: [.init("Top", "page"), .init("Entry", "entry"), .init("Exit", "exit")])
-                    .id("pages")
-                BreakdownBox(report: report, title: "Sources", tabs: [.init("Channels", "channel"), .init("Sources", "source"), .init("Referrers", "referrer")])
-                    .id("sources")
-                BreakdownBox(report: report, title: "Locations", tabs: [.init("Countries", "country"), .init("Regions", "region"), .init("Cities", "city")])
-                    .id("locations")
-                RhythmBox(report: report)
-                    .id("rhythm")
-                BreakdownBox(report: report, title: "AI agents", tabs: [.init("Agents", "ai_agent"), .init("Pages", "ai_page")])
-                    .id("ai")
-                BreakdownBox(report: report, title: "Devices", tabs: [.init("Device", "device"), .init("Browser", "browser"), .init("OS", "os"), .init("Screen", "screen"), .init("Language", "language")])
-                    .id("devices")
-                VitalsBox(report: report)
-                    .id("vitals")
-                EventsBox(report: report)
-                    .id("events")
-                BreakdownBox(report: report, title: "Campaigns", tabs: [.init("Campaign", "utm_campaign"), .init("Source", "utm_source"), .init("Medium", "utm_medium"), .init("Content", "utm_content"), .init("Term", "utm_term")])
-                    .id("campaigns")
-                ConversionsBox(report: report)
-                    .id("conversions")
-                LinksBox(report: report)
-                    .id("links")
+                .padding()
             }
-            .padding()
-        }
-        #if DEBUG
-        // `-ScrollTo pages` (or live, sources, rhythm, vitals, and the rest) scrolls there once loaded, for the Simulator.
-        .task {
-            guard let target = UserDefaults.standard.string(forKey: "ScrollTo") else { return }
-            try? await Task.sleep(for: .seconds(4))
-            proxy.scrollTo(target, anchor: .top)
-        }
-        #endif
+            #if DEBUG
+            // `-ScrollTo pages` (or live, sources, rhythm, vitals, and the rest) scrolls there once loaded, and
+            // `-OpenSheet live` (or goal, funnel, link) opens that sheet, for the Simulator.
+            .task {
+                try? await Task.sleep(for: .seconds(4))
+                if let target = UserDefaults.standard.string(forKey: "ScrollTo") { proxy.scrollTo(target, anchor: .top) }
+                if UserDefaults.standard.string(forKey: "OpenSheet") == "live" { showingLive = true }
+            }
+            #endif
         }
         .refreshable { await report.load() }
         .navigationTitle(site.name)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingLive) { LiveSheet(report: report) }
         .task {
             // Who is on the site now, every 15 seconds while it is open.
             while !Task.isCancelled {
@@ -103,115 +94,173 @@ private struct SiteReportView: View {
 private struct SiteHeader: View {
     let site: Site
     let report: SiteReport
+    let openLive: () -> Void
 
     var body: some View {
         HStack(spacing: 14) {
-            SiteIconView(key: report.key, site: site, size: 48)
-            VStack(alignment: .leading, spacing: 3) {
+            SiteIconView(key: report.key, site: site, size: 52)
+            VStack(alignment: .leading, spacing: 5) {
                 Text(site.name)
-                    .font(.title2.weight(.bold))
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Dash.ink)
                     .lineLimit(1)
-                if let host = site.hostnames.first {
-                    Text(host)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                Button(action: openLive) {
+                    LivePill(count: report.realtime?.visitors)
                 }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows who is on the site now")
             }
             Spacer()
-            if let live = report.realtime?.visitors {
-                LivePill(count: live)
-            }
         }
-        .accessibilityElement(children: .combine)
     }
 }
 
-/// "3 here now", with the lamp lit while anyone is.
+/// "5 here now" in a green-edged pill, as the dashboard shows it beside the site's name. It opens the live view.
 struct LivePill: View {
-    let count: Int
+    let count: Int?
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(count > 0 ? Palette.lamp : Color.secondary).frame(width: 7, height: 7)
-            Text("\(count.formatted(.number)) here now")
-                .font(.footnote.weight(.semibold))
+        let lit = (count ?? 0) > 0
+        HStack(spacing: 6) {
+            Circle()
+                .fill(lit ? Palette.lamp : Dash.faint)
+                .frame(width: 8, height: 8)
+                .overlay(Circle().strokeBorder(Dash.card, lineWidth: 1.5))
+            Text(count.map { "\($0.formatted(.number)) here now" } ?? "Checking who's here")
+                .font(.footnote.weight(.medium))
                 .monospacedDigit()
                 .contentTransition(.numericText())
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Dash.faint)
         }
-        .foregroundStyle(count > 0 ? AnyShapeStyle(Palette.up) : AnyShapeStyle(.secondary))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(Color(.secondarySystemGroupedBackground)))
+        .foregroundStyle(lit ? Palette.up : Dash.muted)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(lit ? Dash.goodSoft : Dash.bar))
+        .overlay(Capsule().strokeBorder(lit ? Palette.lamp.opacity(0.35) : Dash.line))
         .animation(.default, value: count)
     }
 }
 
-/// The period, what it is compared with, and the filters, as the dashboard's top bar has them.
+/// The period, what it is compared with, and the filters, as the dashboard's top bar has them on a phone.
 private struct ReportControls: View {
     @Bindable var report: SiteReport
     @State private var choosingDates = false
+    @State private var filtering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Menu {
-                    ForEach(ReportQuery.periods, id: \.id) { period in
-                        Button {
-                            report.query.span = .period(period.id)
-                        } label: {
-                            if case .period(period.id) = report.query.span { Label(period.title, systemImage: "checkmark") } else { Text(period.title) }
-                        }
-                    }
-                    Divider()
-                    Button("Choose dates…") { choosingDates = true }
+                Button {
+                    filtering = true
                 } label: {
-                    Label(report.query.title, systemImage: "calendar")
-                        .font(.subheadline.weight(.medium))
+                    Label("Filter", systemImage: "line.3.horizontal.decrease")
                 }
-                .buttonStyle(.bordered)
-                Menu {
-                    Picker("Compare", selection: $report.query.compare) {
-                        Text("Previous period").tag("previous")
-                        Text("Same time last year").tag("year")
-                        Text("No comparison").tag("off")
-                    }
-                } label: {
-                    Label(compareTitle, systemImage: "arrow.left.arrow.right")
-                        .font(.subheadline.weight(.medium))
-                }
-                .buttonStyle(.bordered)
+                .buttonStyle(.dash)
                 Spacer(minLength: 0)
                 if report.loading { ProgressView() }
             }
+            Menu {
+                ForEach(ReportQuery.periods, id: \.id) { period in
+                    Button {
+                        report.query.span = .period(period.id)
+                    } label: {
+                        if case .period(period.id) = report.query.span { Label(period.title, systemImage: "checkmark") } else { Text(period.title) }
+                    }
+                }
+                Divider()
+                Button("Choose dates…") { choosingDates = true }
+            } label: {
+                SelectRow(icon: "calendar", lead: nil, title: report.query.title)
+            }
+            Menu {
+                Picker("Compare", selection: $report.query.compare) {
+                    Text("Previous period").tag("previous")
+                    Text("Same time last year").tag("year")
+                    Text("No comparison").tag("off")
+                }
+            } label: {
+                SelectRow(icon: nil, lead: "vs", title: compareTitle)
+            }
             if !report.query.filters.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(report.query.filters) { filter in
-                            Button {
-                                report.removeFilter(filter)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Text("\(DimensionText.title(filter.dimension)) \(filter.op == "is" ? "is" : filter.op == "not" ? "is not" : "contains") \(DimensionText.label(filter.value, dimension: filter.dimension))")
-                                        .lineLimit(1)
-                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                                }
-                                .font(.subheadline)
+                FlowLayout(spacing: 8, lineSpacing: 8) {
+                    ForEach(report.query.filters) { filter in
+                        Button {
+                            report.removeFilter(filter)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(DimensionText.title(filter.dimension)).foregroundStyle(Dash.muted)
+                                Text(filter.op == "is" ? "is" : filter.op == "not" ? "is not" : "contains").foregroundStyle(Dash.faint)
+                                Text(DimensionText.label(filter.value, dimension: filter.dimension)).fontWeight(.medium).lineLimit(1)
+                                Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(Dash.faint)
                             }
-                            .buttonStyle(.bordered)
-                            .accessibilityLabel("Remove the filter \(DimensionText.title(filter.dimension)) \(filter.value)")
                         }
+                        .buttonStyle(.dash)
+                        .accessibilityLabel("Remove the filter \(DimensionText.title(filter.dimension)) \(filter.value)")
                     }
                 }
             }
         }
         .sheet(isPresented: $choosingDates) { DateRangeSheet(report: report) }
+        .sheet(isPresented: $filtering) { FilterSheet(report: report) }
     }
 
     private var compareTitle: String {
         switch report.query.compare {
-        case "year": "Last year"
+        case "year": "Same time last year"
         case "off": "No comparison"
-        default: "Previous"
+        default: "Previous period"
+        }
+    }
+}
+
+/// A full-width bordered row that opens a menu, as the dashboard's period and comparison selects are.
+private struct SelectRow: View {
+    let icon: String?
+    let lead: String?
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let icon { Image(systemName: icon).foregroundStyle(Dash.muted) }
+            if let lead { Text(lead).font(.caption).foregroundStyle(Dash.faint) }
+            Spacer(minLength: 0)
+            Text(title).foregroundStyle(Dash.ink)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Dash.muted)
+        }
+        .font(.body)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 42)
+        .background(RoundedRectangle(cornerRadius: Dash.radiusSmall, style: .continuous).fill(Dash.card))
+        .overlay(RoundedRectangle(cornerRadius: Dash.radiusSmall, style: .continuous).strokeBorder(Dash.line))
+    }
+}
+
+/// "27,343 people visited in the last 30 days."
+private struct Headline: View {
+    let report: SiteReport
+
+    var body: some View {
+        if let visitors = report.stats?.stats.visitors {
+            (Text("\(visitors.formatted(.number)) \(visitors == 1 ? "person" : "people")").fontWeight(.bold).foregroundColor(Dash.ink)
+                + Text(" visited \(rangePhrase).").foregroundColor(Dash.muted))
+                .font(.title3)
+                .padding(.top, 4)
+        }
+    }
+
+    private var rangePhrase: String {
+        switch report.query.span {
+        case .period(let id):
+            switch id {
+            case "today": "today"
+            case "yesterday": "yesterday"
+            case "all": "since the start"
+            default: "in the \(report.query.title.prefix(1).lowercased() + report.query.title.dropFirst())"
+                .replacingOccurrences(of: "in the this ", with: "this ")
+                .replacingOccurrences(of: "in the last month", with: "last month")
+            }
+        case .dates(let from, let to): from == to ? "on \(from)" : "from \(from) to \(to)"
         }
     }
 }
@@ -246,12 +295,64 @@ private struct DateRangeSheet: View {
     }
 }
 
-/// The six numbers, each with its change against the comparison. The one tapped is the one the chart shows.
+/// Adds a filter by hand: what to match on, how, and the value.
+private struct FilterSheet: View {
+    let report: SiteReport
+    @Environment(\.dismiss) private var dismiss
+    @State private var dimension = "page"
+    @State private var op = "is"
+    @State private var value = ""
+
+    private static let dimensions = ["page", "entry", "exit", "hostname", "channel", "source", "referrer", "country", "region", "city",
+                                     "device", "browser", "os", "screen", "language", "event", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Match", selection: $dimension) {
+                    ForEach(Self.dimensions, id: \.self) { Text(DimensionText.title($0)).tag($0) }
+                }
+                Picker("How", selection: $op) {
+                    Text("is").tag("is")
+                    Text("is not").tag("not")
+                    Text("contains").tag("contains")
+                }
+                .pickerStyle(.segmented)
+                TextField(dimension == "country" ? "Two-letter code, like US" : "Value", text: $value)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Section {
+                    Text("Tapping any row in a report filters by it too.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Add a Filter")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        let trimmed = value.trimmingCharacters(in: .whitespaces)
+                        report.addFilter(ReportFilter(dimension: dimension == "entry" || dimension == "exit" ? "page" : dimension, op: op,
+                                                      value: dimension == "country" ? trimmed.uppercased() : trimmed))
+                        dismiss()
+                    }
+                    .disabled(value.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// The six numbers, two to a row as on the dashboard, each with its sparkline. The one tapped is the one the
+/// chart shows.
 private struct MetricCards: View {
     @Bindable var report: SiteReport
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
             ForEach(ReportMetric.allCases) { metric in
                 card(metric)
             }
@@ -260,34 +361,77 @@ private struct MetricCards: View {
 
     private func card(_ metric: ReportMetric) -> some View {
         let now = report.stats.map { metric.value($0.stats) }
-        let before = report.stats?.previous.map { metric.value($0) }
+        let before = report.query.compare == "off" ? nil : report.stats?.previous.map { metric.value($0) }
         let change = now.flatMap { value in before.flatMap { $0 > 0 ? (value - $0) / $0 : nil } }
         let selected = report.metric == metric
+        let points = (report.series?.points ?? []).filter { $0.start <= .now }.compactMap { metric.value($0) }
         return Button {
             report.metric = metric
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(metric.title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text(now.map(metric.text) ?? "…")
-                    .font(.system(.title3, design: .rounded).weight(.semibold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .foregroundStyle(.primary)
-                ChangeText(change: change, risingIsGood: metric.risingIsGood)
-                    .font(.caption.weight(.medium))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2).fill(selected ? Dash.s1 : Dash.line).frame(width: 9, height: 9)
+                    Text(metric.title)
+                        .font(.footnote)
+                        .foregroundStyle(Dash.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(now.map(metric.text) ?? "…")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(Dash.ink)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    ChangeText(change: change, risingIsGood: metric.risingIsGood)
+                        .font(.caption.weight(.medium))
+                }
+                CardSparkline(values: points, color: selected ? Dash.s1 : Dash.faint.opacity(0.6), fill: selected)
+                    .frame(height: 26)
             }
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Palette.series : .clear, lineWidth: 2))
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: Dash.radius, style: .continuous).fill(selected ? Dash.s1.opacity(0.05) : Dash.card))
+            .overlay(alignment: .top) {
+                if selected {
+                    UnevenRoundedRectangle(topLeadingRadius: Dash.radius, topTrailingRadius: Dash.radius, style: .continuous)
+                        .fill(Dash.s1)
+                        .frame(height: 3)
+                        .padding(.horizontal, 1)
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: Dash.radius, style: .continuous).strokeBorder(selected ? Dash.s1.opacity(0.6) : Dash.line))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(metric.title), \(now.map(metric.text) ?? "loading")")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
+/// A small line of the range's points, filled under it when its card is picked.
+private struct CardSparkline: View {
+    let values: [Double]
+    let color: Color
+    let fill: Bool
+
+    var body: some View {
+        Chart(Array(values.enumerated()), id: \.offset) { index, value in
+            if fill {
+                AreaMark(x: .value("Slot", index), y: .value("Value", value))
+                    .foregroundStyle(LinearGradient(colors: [color.opacity(0.22), color.opacity(0)], startPoint: .top, endPoint: .bottom))
+                    .interpolationMethod(.monotone)
+            }
+            LineMark(x: .value("Slot", index), y: .value("Value", value))
+                .foregroundStyle(color)
+                .lineStyle(StrokeStyle(lineWidth: 1.25))
+                .interpolationMethod(.monotone)
+        }
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .chartLegend(.hidden)
+        .accessibilityHidden(true)
     }
 }
