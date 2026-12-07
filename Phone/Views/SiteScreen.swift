@@ -391,45 +391,55 @@ private struct MetricCards: View {
         let change = now.flatMap { value in before.flatMap { $0 > 0 ? (value - $0) / $0 : nil } }
         let selected = report.metric == metric
         let points = (report.series?.points ?? []).filter { $0.start <= .now }.compactMap { metric.value($0) }
+        let shape = RoundedRectangle(cornerRadius: Dash.radius, style: .continuous)
         return Button {
             report.metric = metric
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            // As the dashboard's .metric: label, value, and change, the sparkline along the bottom edge, and, when
+            // picked, a strip inset to where the corners begin, with only its lower corners rounded.
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2).fill(selected ? Dash.s1 : Dash.line).frame(width: 9, height: 9)
                     Text(metric.title)
-                        .font(.footnote)
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(Dash.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(now.map(metric.text) ?? "…")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(Dash.ink)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                Text(now.map(metric.text) ?? "…")
+                    .font(.system(size: 28, weight: .semibold))
+                    .kerning(-0.84)
+                    .foregroundStyle(Dash.ink)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                if change != nil {
                     ChangeText(change: change, risingIsGood: metric.risingIsGood)
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 12, weight: .semibold))
                 }
-                CardSparkline(values: points, color: selected ? Dash.s1 : Dash.faint.opacity(0.6), fill: selected)
+            }
+            .padding(.top, 14)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 34)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(alignment: .bottom) {
+                CardSparkline(values: points, selected: selected)
                     .frame(height: 26)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: Dash.radius, style: .continuous).fill(selected ? Dash.s1.opacity(0.05) : Dash.card))
+            .background(selected ? Dash.s1.opacity(0.04) : .clear)
+            .background(Dash.card)
             .overlay(alignment: .top) {
                 if selected {
-                    UnevenRoundedRectangle(topLeadingRadius: Dash.radius, topTrailingRadius: Dash.radius, style: .continuous)
+                    UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3)
                         .fill(Dash.s1)
                         .frame(height: 3)
-                        .padding(.horizontal, 1)
+                        .padding(.horizontal, 14)
                 }
             }
-            .overlay(RoundedRectangle(cornerRadius: Dash.radius, style: .continuous).strokeBorder(selected ? Dash.s1.opacity(0.6) : Dash.line))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(selected ? Dash.s1.opacity(0.45) : Dash.line))
+            .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(metric.title), \(now.map(metric.text) ?? "loading")")
@@ -437,27 +447,29 @@ private struct MetricCards: View {
     }
 }
 
-/// A small line of the range's points, filled under it when its card is picked.
+/// The metric's shape through the range, faint along the bottom of its card and stronger once it is charted, as
+/// the dashboard's .metric-spark: a thin line over a flat, light fill.
 private struct CardSparkline: View {
     let values: [Double]
-    let color: Color
-    let fill: Bool
+    let selected: Bool
 
     var body: some View {
+        let color = selected ? Dash.s1 : Dash.faint
         Chart(Array(values.enumerated()), id: \.offset) { index, value in
-            if fill {
-                AreaMark(x: .value("Slot", index), y: .value("Value", value))
-                    .foregroundStyle(LinearGradient(colors: [color.opacity(0.22), color.opacity(0)], startPoint: .top, endPoint: .bottom))
-                    .interpolationMethod(.monotone)
-            }
+            AreaMark(x: .value("Slot", index), y: .value("Value", value))
+                .foregroundStyle(color.opacity(selected ? 0.1 : 0.06))
+                .interpolationMethod(.monotone)
             LineMark(x: .value("Slot", index), y: .value("Value", value))
-                .foregroundStyle(color)
-                .lineStyle(StrokeStyle(lineWidth: 1.25))
+                .foregroundStyle(color.opacity(selected ? 0.7 : 0.5))
+                .lineStyle(StrokeStyle(lineWidth: 1.4, lineJoin: .round))
                 .interpolationMethod(.monotone)
         }
+        .chartXScale(domain: 0...max(values.count - 1, 1))
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
         .chartLegend(.hidden)
+        .chartPlotStyle { $0.frame(maxWidth: .infinity, maxHeight: .infinity) }
+        .opacity(selected ? 1 : 0.35)
         .accessibilityHidden(true)
     }
 }
