@@ -85,8 +85,7 @@ final class PhoneModel {
             return try await connect(address: found.baseURL.absoluteString, token: found.token, progress: progress)
         } catch {
             // The sign-in made a token on the install that nothing here keeps, so sign it out rather than leave it there.
-            let orphan = RunlightClient(baseURL: found.baseURL, token: found.token, session: session)
-            Task { try? await orphan.deleteToken() }
+            signOut(baseURL: found.baseURL, token: found.token)
             throw error
         }
     }
@@ -99,12 +98,11 @@ final class PhoneModel {
         do {
             try await replaceToken(id, with: found.token)
         } catch {
-            let orphan = RunlightClient(baseURL: found.baseURL, token: found.token, session: session)
-            Task { try? await orphan.deleteToken() }
+            signOut(baseURL: found.baseURL, token: found.token)
             throw error
         }
         // The sign-in it replaces was this app's own too, so it ends on the install rather than linger there.
-        if let previous, previous.token != found.token { Task { try? await previous.deleteToken() } }
+        if let previous, previous.token != found.token { signOut(baseURL: previous.baseURL, token: previous.token) }
     }
 
     /// What the install calls this app on its consent page and in its list of tokens.
@@ -167,6 +165,7 @@ final class PhoneModel {
     func checkAll(skippingFresh: Bool = false) async {
         refreshing = true
         defer { refreshing = false }
+        await PendingSignOuts(vault: vault, defaults: defaults, session: session).retry()
         let fresh = now().addingTimeInterval(-60)
         let ids = connections.filter { !skippingFresh || ($0.lastChecked ?? .distantPast) < fresh }.map(\.id)
         await withTaskGroup(of: Void.self) { group in
@@ -189,10 +188,16 @@ final class PhoneModel {
 
     /// Forgets a connection: its token and its cached details. The token itself stays valid on the
     /// install until it's deleted there.
+    /// Signs one of this app's own sign-ins out on its install, now or, if it can't be reached, at a later check.
+    func signOut(baseURL: URL, token: String) {
+        let pending = PendingSignOuts(vault: vault, defaults: defaults, session: session)
+        Task { await pending.signOut(baseURL: baseURL, token: token) }
+    }
+
     func remove(_ id: UUID) {
         // A sign-in is this app's own, so it signs out on the install too rather than linger there.
         if connections.first(where: { $0.id == id })?.token?.scope == .account, let client = client(for: id) {
-            Task { try? await client.deleteToken() }
+            signOut(baseURL: client.baseURL, token: client.token)
         }
         vault.removeToken(for: VaultAccount.read(id))
         store.removeCache(for: id)

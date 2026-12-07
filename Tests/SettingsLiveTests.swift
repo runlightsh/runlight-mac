@@ -45,13 +45,20 @@ struct SettingsLiveTests {
         #expect(try await client.shares(site: site).allSatisfy { $0.id != share.id })
     }
 
-    /// Tokens, team members, and the assistant belong to a signed-in owner or admin, and email reports need the
-    /// install to know its own address, so a manage token on this throwaway install is turned away, by code.
+    /// Tokens and the assistant belong to a signed-in owner or admin, so a manage token is turned away, by code.
     @Test func ownerOnlySettingsTurnAManageTokenAway() async throws {
         let site = try await site().id
         await #expect { try await client.createToken(name: "Phone test", site: site, scope: "read") } throws: { ($0 as? RunlightError)?.code == "token_manage_only" }
         await #expect { try await client.assistant() } throws: { ($0 as? RunlightError)?.code == "assistant_dashboard" }
-        await #expect { try await client.addReport(site: site, email: "phone-test@example.com", frequency: "weekly", lang: "en") } throws: { ($0 as? RunlightError)?.code == "origin_needed" }
+    }
+
+    /// Email reports are a site's own setting, so a manage token adds and removes them.
+    @Test func reportRecipientsCanBeAddedAndRemoved() async throws {
+        let site = try await site().id
+        try await client.addReport(site: site, email: "phone-test@example.com", frequency: "weekly", lang: "en")
+        let recipient = try #require(try await client.reports(site: site).recipients.first { $0.email == "phone-test@example.com" })
+        try await client.deleteReport(site: site, id: recipient.id)
+        #expect(try await client.reports(site: site).recipients.allSatisfy { $0.id != recipient.id })
     }
 
     @Test func theMailSettingsRead() async throws {

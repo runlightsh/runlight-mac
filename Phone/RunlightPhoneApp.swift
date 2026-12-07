@@ -113,9 +113,8 @@ private struct WidgetPreview: View {
         .task {
             while model.connections.first?.sites.isEmpty ?? true { try? await Task.sleep(for: .milliseconds(300)) }
             await model.refreshNumbers()
-            model.sharesWithWidgets = true
-            model.shareWithWidgets()
-            guard let shelf = WidgetShelf.read() else { return }
+            // Built in memory, so a scratch run previews its own sites without touching the widgets' real ones.
+            let shelf = model.widgetShelf()
             entry = SitesEntry(date: .now, sites: await Fetch.numbers(Array(shelf.sites.prefix(7)), shelf: shelf, live: true), empty: shelf.sites.isEmpty)
         }
     }

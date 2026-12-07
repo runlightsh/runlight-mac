@@ -62,6 +62,12 @@ extension PhoneModel {
     /// Leaves the sites, their icons, and today's numbers in the App Group for the widgets, and asks them to redraw.
     func shareWithWidgets() {
         guard sharesWithWidgets else { return }
+        widgetShelf().write()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// What the widgets get: the sites in the order the app shows them, their icons, and today's numbers.
+    func widgetShelf() -> WidgetShelf {
         var shelf = WidgetShelf()
         shelf.installs = connections.map { WidgetShelf.Install(id: $0.id, name: $0.connection.name, baseURL: $0.connection.baseURL) }
         for state in connections {
@@ -73,8 +79,7 @@ extension PhoneModel {
             }
         }
         shelf.savedAt = now()
-        shelf.write()
-        WidgetCenter.shared.reloadAllTimelines()
+        return shelf
     }
 
     private func load(_ keys: [SiteKey], period: Period, client: RunlightClient) async {
