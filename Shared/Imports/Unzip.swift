@@ -23,7 +23,7 @@ enum Unzip {
         var entry = u32(end + 16)
         var files: [String: String] = [:]
         for _ in 0..<count {
-            guard entry + 46 <= bytes.count, u32(entry) == 0x0201_4B50 else { throw Failure.damaged }
+            guard entry + 46 <= bytes.count, u32(entry) == 0x0201_4B50, entry + 46 + u16(entry + 28) <= bytes.count else { throw Failure.damaged }
             let method = u16(entry + 10)
             let size = u32(entry + 20)
             let plainSize = u32(entry + 24)
@@ -47,7 +47,10 @@ enum Unzip {
 
     /// Raw deflate, which is what Apple's COMPRESSION_ZLIB reads.
     private static func inflate(_ data: Data, size: Int) throws -> Data {
-        let capacity = max(size, 64)
+        // A size past what any export holds is a damaged or hostile file, not one to set aside memory for.
+        guard !data.isEmpty, size <= 256 << 20 else { throw Failure.damaged }
+        // One byte more than claimed, so data that runs on past its size shows rather than being cut to fit.
+        let capacity = size + 1
         var out = Data(count: capacity)
         let written = out.withUnsafeMutableBytes { target in
             data.withUnsafeBytes { source in
@@ -55,7 +58,8 @@ enum Unzip {
                                           source.bindMemory(to: UInt8.self).baseAddress!, data.count, nil, COMPRESSION_ZLIB)
             }
         }
-        guard written > 0 || size == 0 else { throw Failure.damaged }
+        // Anything other than the size the entry claims means the data was cut short or runs on past it.
+        guard written == size else { throw Failure.damaged }
         return out.prefix(written)
     }
 }

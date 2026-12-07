@@ -141,7 +141,9 @@ struct WebURL: Equatable, Sendable {
         var index = 0
         while index < utf8.count {
             let byte = utf8[index]
-            if byte == UInt8(ascii: "%"), index + 2 < utf8.count + 0, index + 2 <= utf8.count - 1,
+            // Exactly two hex digits: UInt8(_:radix:) alone would also take a sign, as in %+f.
+            if byte == UInt8(ascii: "%"), index + 2 < utf8.count,
+               utf8[(index + 1)...(index + 2)].allSatisfy({ Character(Unicode.Scalar($0)).isHexDigit }),
                let value = UInt8(String(decoding: utf8[(index + 1)...(index + 2)], as: UTF8.self), radix: 16) {
                 bytes.append(value)
                 index += 3

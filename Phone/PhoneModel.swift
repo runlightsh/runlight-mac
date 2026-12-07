@@ -81,14 +81,30 @@ final class PhoneModel {
     @discardableResult
     func signIn(address: String, anchor: ASPresentationAnchor, progress: @MainActor (ConnectStep) -> Void = { _ in }) async throws(ConnectError) -> ConnectionState {
         let found = try await Connecting.signIn(address: address, appName: Self.appName, session: session, anchor: anchor, progress: progress)
-        return try await connect(address: found.baseURL.absoluteString, token: found.token, progress: progress)
+        do {
+            return try await connect(address: found.baseURL.absoluteString, token: found.token, progress: progress)
+        } catch {
+            // The sign-in made a token on the install that nothing here keeps, so sign it out rather than leave it there.
+            let orphan = RunlightClient(baseURL: found.baseURL, token: found.token, session: session)
+            Task { try? await orphan.deleteToken() }
+            throw error
+        }
     }
 
     /// Signs in to a connected install again, as after a new password, and keeps the new token.
     func signInAgain(_ id: UUID, anchor: ASPresentationAnchor) async throws(ConnectError) {
         guard let address = connections.first(where: { $0.id == id })?.connection.baseURL.absoluteString else { return }
+        let previous = connections.first(where: { $0.id == id })?.token?.scope == .account ? client(for: id) : nil
         let found = try await Connecting.signIn(address: address, appName: Self.appName, session: session, anchor: anchor)
-        try await replaceToken(id, with: found.token)
+        do {
+            try await replaceToken(id, with: found.token)
+        } catch {
+            let orphan = RunlightClient(baseURL: found.baseURL, token: found.token, session: session)
+            Task { try? await orphan.deleteToken() }
+            throw error
+        }
+        // The sign-in it replaces was this app's own too, so it ends on the install rather than linger there.
+        if let previous, previous.token != found.token { Task { try? await previous.deleteToken() } }
     }
 
     /// What the install calls this app on its consent page and in its list of tokens.

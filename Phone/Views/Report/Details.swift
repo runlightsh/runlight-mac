@@ -137,16 +137,30 @@ struct ExportButton: View {
     let name: String
     @State private var file: URL?
     @State private var failure: RunlightError?
+    /// Counts tries, so tapping after a failure asks again.
+    @State private var attempt = 0
+    @State private var showingFailure = false
 
     var body: some View {
         Group {
             if let file {
                 ShareLink(item: file) { Label("Export CSV", systemImage: "square.and.arrow.up") }
+            } else if let failure {
+                // A failed export says why and offers to try again, rather than spinning for good.
+                Button { showingFailure = true } label: { Label("Export CSV Failed", systemImage: "exclamationmark.arrow.circlepath") }
+                    .accessibilityHint(failure.message)
+                    .alert("The CSV couldn't be exported", isPresented: $showingFailure) {
+                        Button("Try Again") { attempt += 1 }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text(failure.message)
+                    }
             } else {
                 ProgressView()
             }
         }
-        .task(id: dimension) {
+        .task(id: "\(dimension)#\(attempt)") {
+            failure = nil
             do throws(RunlightError) {
                 file = try await report.client.exportCSV(site: report.key.site, query: report.query, dimension: dimension, name: name)
             } catch {

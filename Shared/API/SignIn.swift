@@ -87,8 +87,9 @@ enum SignIn {
 
     /// A random verifier of 43 URL-safe characters, as RFC 7636 asks.
     static func verifier() -> String {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        // The system's secure generator, which cannot fail and leave the verifier all zeros.
+        var generator = SystemRandomNumberGenerator()
+        let bytes = (0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
         return base64url(Data(bytes))
     }
 

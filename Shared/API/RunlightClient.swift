@@ -160,8 +160,6 @@ struct RunlightClient: Sendable {
         }
     }
 
-    /// Builds the URLRequest Runlight expects: a bearer token, JSON for every write (or it answers
-    /// 415), and no caching, since the numbers change by the minute.
     /// The session every call goes through: one that never keeps or sends cookies. The apps sign in with their
     /// token alone, and a sign-in cookie an answer sets (as a new password's does) would otherwise ride along on
     /// later calls and make the install read them as whoever that cookie belongs to.
@@ -173,6 +171,8 @@ struct RunlightClient: Sendable {
         return URLSession(configuration: configuration)
     }()
 
+    /// Builds the URLRequest Runlight expects: a bearer token, JSON for every write (or it answers
+    /// 415), and no caching, since the numbers change by the minute.
     static func urlRequest(_ request: Request, baseURL: URL, token: String?) -> URLRequest {
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         var base = parts.percentEncodedPath
