@@ -1,4 +1,5 @@
 import Foundation
+import WidgetKit
 
 extension PhoneModel {
     // MARK: What the screens read
@@ -55,6 +56,25 @@ extension PhoneModel {
             }
         }
         saveNumbers(period)
+        if period == .today { shareWithWidgets() }
+    }
+
+    /// Leaves the sites, their icons, and today's numbers in the App Group for the widgets, and asks them to redraw.
+    func shareWithWidgets() {
+        guard sharesWithWidgets else { return }
+        var shelf = WidgetShelf()
+        shelf.installs = connections.map { WidgetShelf.Install(id: $0.id, name: $0.connection.name, baseURL: $0.connection.baseURL) }
+        for state in connections {
+            for site in rankedSites(state) {
+                let entry = WidgetShelf.Site(connection: state.id, site: site.id, name: site.name, timezone: site.timezone)
+                shelf.sites.append(entry)
+                if let snapshot = snapshots[.today]?[entry.key] { shelf.today[entry.id] = snapshot }
+                if let icon = icons[entry.key]?.data, !icon.isEmpty, icon.count < 60_000 { shelf.icons[entry.id] = icon }
+            }
+        }
+        shelf.savedAt = now()
+        shelf.write()
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     private func load(_ keys: [SiteKey], period: Period, client: RunlightClient) async {

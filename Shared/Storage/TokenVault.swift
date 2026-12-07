@@ -18,6 +18,8 @@ enum VaultAccount {
 /// after first unlock, so the app can poll when it starts at login, and never sync to other Macs.
 struct Keychain: TokenVault {
     var service = "sh.runlight.mac"
+    /// On the iPhone, the group the app shares with its widgets, which read the tokens to fetch fresh numbers.
+    var accessGroup: String?
 
     struct Failure: Error, CustomStringConvertible {
         let status: OSStatus
@@ -52,11 +54,13 @@ struct Keychain: TokenVault {
     }
 
     private func base(_ account: String) -> [String: Any] {
-        [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
+        if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+        return query
     }
 }
 

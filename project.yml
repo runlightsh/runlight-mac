@@ -113,6 +113,9 @@ targets:
       - path: Phone
         excludes:
           - Info.plist
+      # The widgets' numbers and views, so a debug build can draw them in the app (`-WidgetPreview YES`).
+      - path: Widgets/WidgetModel.swift
+      - path: Widgets/WidgetViews.swift
     info:
       path: Phone/Info.plist
       properties:
@@ -127,6 +130,11 @@ targets:
         # Asked for when someone connects an install at a local address, such as a Runlight on a home server.
         NSLocalNetworkUsageDescription: Runlight connects to a Runlight install on your local network when you give it a local address.
         UILaunchScreen: {}
+        # A widget opens its site with runlight-analytics://site/<connection>/<site>.
+        CFBundleURLTypes:
+          - CFBundleURLName: sh.runlight.mac.site
+            CFBundleURLSchemes:
+              - runlight-analytics
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
@@ -146,6 +154,49 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # Xcode makes the iPhone's development and App Store profiles itself.
         CODE_SIGN_STYLE: Automatic
+    entitlements:
+      path: Phone/Phone.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.sh.runlight.mac
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)sh.runlight.mac
+    dependencies:
+      - target: RunlightWidgets
+        embed: true
+  # Home Screen and Lock Screen widgets for the iPhone app. They read the sites the app leaves in the App Group and
+  # fetch fresh numbers with the tokens in the Keychain group the two share.
+  RunlightWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: Widgets
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Runlight
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widgets/Widgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.sh.runlight.mac
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)sh.runlight.mac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sh.runlight.mac.widgets
+        PRODUCT_NAME: RunlightWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
   RunlightTests:
     type: bundle.unit-test
     platform: macOS

@@ -32,7 +32,11 @@ final class PhoneModel {
     let session: URLSession
     let now: @Sendable () -> Date
 
-    init(store: ConnectionStore = .standard, vault: TokenVault = Keychain(), session: URLSession = RunlightClient.cookieless, defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = Date.init) {
+    /// Whether the app leaves its sites and numbers for its widgets. Off for scratch runs, which must never touch
+    /// the real ones.
+    var sharesWithWidgets = true
+
+    init(store: ConnectionStore = .standard, vault: TokenVault = Keychain(accessGroup: WidgetShelf.keychainGroup), session: URLSession = RunlightClient.cookieless, defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = Date.init) {
         self.store = store
         self.vault = vault
         self.session = session
@@ -182,6 +186,7 @@ final class PhoneModel {
         details = details.filter { $0.key.connection != id }
         failures = failures.filter { $0.key.connection != id }
         persist()
+        shareWithWidgets()
     }
 
     // MARK: Helpers
