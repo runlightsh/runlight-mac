@@ -81,4 +81,17 @@ struct ImportTests {
     @Test func somethingThatIsNotAZipIsTurnedAway() {
         #expect(throws: Unzip.Failure.self) { try Unzip.textFiles(Data("date,visitors\n".utf8)) }
     }
+
+    @Test func rowTimesReadEveryWayTheyAreWritten() throws {
+        func time(_ text: String) -> Double? { CSVVisits.time(["time": text], .runlight)?.timeIntervalSince1970 }
+        #expect(time("2024-05-01 12:34:56") == 1_714_566_896)
+        #expect(time("2024-05-01T12:34:56.5Z") == 1_714_566_896.5)
+        #expect(time("2024-05-01T12:34:56+02:00") == 1_714_559_696)
+        #expect(time("2024-05-01T12:34:56+0200") == 1_714_559_696)
+        #expect(time("2024-05-01") == 1_714_521_600)
+        #expect(time("1714566896") == 1_714_566_896)
+        #expect(time("1714566896000") == 1_714_566_896)
+        #expect(time("20240501") == nil)
+        #expect(time("yesterday") == nil)
+    }
 }
