@@ -35,13 +35,15 @@ private struct SiteReportView: View {
     let site: Site
     @Bindable var report: SiteReport
     @State private var showingLive = false
+    @State private var showingSettings = false
+    @State private var showingAssistant = false
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    SiteHeader(site: site, report: report, openLive: { showingLive = true })
-                    ReportControls(report: report)
+                    SiteHeader(site: site, report: report, openLive: { showingLive = true }, openSettings: { showingSettings = true })
+                    ReportControls(report: report, openAssistant: { showingAssistant = true })
                     if let failure = report.failure {
                         Label(failure.message, systemImage: "exclamationmark.triangle")
                             .font(.subheadline)
@@ -73,7 +75,12 @@ private struct SiteReportView: View {
             .task {
                 try? await Task.sleep(for: .seconds(4))
                 if let target = UserDefaults.standard.string(forKey: "ScrollTo") { proxy.scrollTo(target, anchor: .top) }
-                if UserDefaults.standard.string(forKey: "OpenSheet") == "live" { showingLive = true }
+                switch UserDefaults.standard.string(forKey: "OpenSheet") {
+                case "live": showingLive = true
+                case "settings": showingSettings = true
+                case "assistant": showingAssistant = true
+                default: break
+                }
             }
             #endif
         }
@@ -81,6 +88,12 @@ private struct SiteReportView: View {
         .navigationTitle(site.name)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingLive) { LiveSheet(report: report) }
+        .sheet(isPresented: $showingSettings) { SiteSettingsView(report: report) }
+        .sheet(isPresented: $showingAssistant) {
+            AssistantSheet(report: report, siteName: site.name, openSettings: {
+                Task { try? await Task.sleep(for: .milliseconds(600)); showingSettings = true }
+            })
+        }
         .task {
             // Who is on the site now, every 15 seconds while it is open.
             while !Task.isCancelled {
@@ -95,15 +108,22 @@ private struct SiteHeader: View {
     let site: Site
     let report: SiteReport
     let openLive: () -> Void
+    let openSettings: () -> Void
 
     var body: some View {
         HStack(spacing: 14) {
             SiteIconView(key: report.key, site: site, size: 52)
             VStack(alignment: .leading, spacing: 5) {
-                Text(site.name)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(Dash.ink)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(site.name)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(Dash.ink)
+                        .lineLimit(1)
+                    Button(action: openSettings) {
+                        Image(systemName: "gearshape").foregroundStyle(Dash.muted)
+                    }
+                    .accessibilityLabel("Settings")
+                }
                 Button(action: openLive) {
                     LivePill(count: report.realtime?.visitors)
                 }
@@ -144,12 +164,18 @@ struct LivePill: View {
 /// The period, what it is compared with, and the filters, as the dashboard's top bar has them on a phone.
 private struct ReportControls: View {
     @Bindable var report: SiteReport
+    let openAssistant: () -> Void
     @State private var choosingDates = false
     @State private var filtering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
+                Button(action: openAssistant) {
+                    Image(systemName: "sparkles").frame(height: 34)
+                }
+                .buttonStyle(.dash)
+                .accessibilityLabel("Ask about your stats")
                 Button {
                     filtering = true
                 } label: {

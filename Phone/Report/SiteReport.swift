@@ -59,7 +59,8 @@ enum ReportMetric: String, CaseIterable, Identifiable, Sendable {
 @Observable
 final class SiteReport {
     let key: SiteKey
-    private let client: RunlightClient
+    /// The install's client, for the settings screens.
+    let client: RunlightClient
 
     var query: ReportQuery {
         didSet { if query != oldValue { Task { await load() } } }

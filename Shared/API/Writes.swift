@@ -85,14 +85,21 @@ struct LinkInput: Encodable, Equatable, Sendable {
 }
 
 extension RunlightClient {
-    private func write(_ method: String, _ path: String, site: String, _ body: some Encodable) async throws(RunlightError) {
-        let data: Data
-        do { data = try JSONEncoder().encode(body) } catch { throw .decoding(String(describing: error)) }
-        try await change(Request(method: method, path: path, query: ["site": site], body: data))
+    func write(_ method: String, _ path: String, site: String?, _ body: some Encodable) async throws(RunlightError) {
+        try await change(Request(method: method, path: path, query: site.map { ["site": $0] } ?? [:], body: try Self.json(body)))
     }
 
-    private func remove(_ path: String, site: String) async throws(RunlightError) {
-        try await change(Request(method: "DELETE", path: path, query: ["site": site]))
+    /// Sends a change and reads what the install answers.
+    func written<T: Decodable>(_ method: String, _ path: String, site: String?, _ body: some Encodable) async throws(RunlightError) -> T {
+        try await Self.send(Request(method: method, path: path, query: site.map { ["site": $0] } ?? [:], body: try Self.json(body)), baseURL: baseURL, token: token, session: session)
+    }
+
+    func remove(_ path: String, site: String?, _ body: (some Encodable)? = Optional<[String: String]>.none) async throws(RunlightError) {
+        try await change(Request(method: "DELETE", path: path, query: site.map { ["site": $0] } ?? [:], body: try body.map { body throws(RunlightError) in try Self.json(body) }))
+    }
+
+    static func json(_ body: some Encodable) throws(RunlightError) -> Data {
+        do { return try JSONEncoder().encode(body) } catch { throw .decoding(String(describing: error)) }
     }
 
     func saveGoal(site: String, id: String?, _ input: GoalInput) async throws(RunlightError) {

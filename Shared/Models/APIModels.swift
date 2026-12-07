@@ -81,6 +81,12 @@ struct Site: Codable, Equatable, Identifiable, Sendable {
     var lastSeen: Date?
     /// How many months of visits are kept; nil keeps everything.
     var retentionMonths: Int?
+    /// Whether visits that ask not to be tracked (Do Not Track, Global Privacy Control) are dropped.
+    var privacySignals: Bool?
+    /// Whether the site measures Core Web Vitals.
+    var vitals: Bool?
+    /// The install this site is counted by, when it is connected rather than counted here.
+    var remote: String?
 
     var timeZone: TimeZone { TimeZone(identifier: timezone) ?? .current }
 }
