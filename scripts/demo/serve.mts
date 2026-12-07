@@ -6,7 +6,7 @@
 //
 // It prints a debug launch line for the app with the address and a read token made for this run.
 // That token opens only this throwaway install and is gone when the script stops.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -97,9 +97,13 @@ const SITES = [
 const HOURS: Array<[number, number]> = Array.from({ length: 24 }, (_, h) => [h, 0.6 + 4 * Math.exp(-((h - 13.5) ** 2) / 16)]);
 
 const dir = mkdtempSync(join(tmpdir(), "runlight-mac-demo-"));
-const rl = runlight({ store: sqlite({ path: join(dir, "demo.db") }), managedSites: true });
+// DEMO_SCOPE=account turns on accounts and signs the app in as their owner, as Sign in with Runlight does, so every
+// setting can be tried: the team, tokens, imports, your own account, and the rest.
+const ACCOUNTS = process.env.DEMO_SCOPE === "account";
+const OWNER = { email: "owner@example.com", password: "a demo password for the owner" };
+const rl = runlight({ store: sqlite({ path: join(dir, "demo.db") }), managedSites: true, secret: randomBytes(32).toString("hex") });
 await rl.init();
-const api = rl.routes({ basePath: "", token: INSTALL_TOKEN });
+const api = rl.routes({ basePath: "", token: INSTALL_TOKEN, accounts: ACCOUNTS, origin: ORIGIN });
 
 async function must(method: string, path: string, body?: unknown): Promise<Record<string, any>> {
   const headers: Record<string, string> = { authorization: `Bearer ${INSTALL_TOKEN}` };
@@ -191,7 +195,39 @@ for (const [i, site] of SITES.entries()) {
 }
 // DEMO_SCOPE=manage makes a token that can also add and change goals, funnels, and links, for trying the editors.
 const scope = process.env.DEMO_SCOPE === "manage" ? "manage" : "read";
-const read = (await must("POST", "/api/tokens", { name: "Mac app demo", site: "", scope })).secret as string;
+const read = ACCOUNTS ? await signInAsOwner() : (await must("POST", "/api/tokens", { name: "Mac app demo", site: "", scope })).secret as string;
+
+/** Makes the owner on the setup page, then signs an app in as them through the consent page, as the phone does. */
+async function signInAsOwner(): Promise<string> {
+  const call = (path: string, init: RequestInit = {}) => api.handler(new Request(`${ORIGIN}${path}`, init));
+  const form = (fields: Record<string, string>, cookie = ""): RequestInit => ({
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN, ...(cookie ? { cookie } : {}) },
+    body: new URLSearchParams(fields).toString(),
+  });
+  const setup = await call("/setup", form({ code: INSTALL_TOKEN, email: OWNER.email, password: OWNER.password, again: OWNER.password }));
+  const cookie = (setup.headers.get("set-cookie") ?? "").split(";")[0]!;
+  if (!cookie) throw new Error(`setup: ${setup.status}`);
+  const redirect = "sh.runlight.mac:/oauth";
+  const registered = await call("/oauth/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Runlight demo", redirect_uris: [redirect] }) });
+  const { client_id } = (await registered.json()) as { client_id: string };
+  const verifier = randomBytes(32).toString("base64url");
+  const params = new URLSearchParams({
+    response_type: "code", client_id, redirect_uri: redirect, scope: "account", state: "demo",
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+  });
+  const consent = await (await call(`/oauth/authorize?${params}`, { headers: { cookie } })).text();
+  const csrf = /name="csrf" value="([^"]+)"/.exec(consent)?.[1] ?? "";
+  const allowed = await call("/oauth/authorize", {
+    method: "POST",
+    headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+    body: `${params}&decision=allow&csrf=${encodeURIComponent(csrf)}`,
+  });
+  const code = new URL(allowed.headers.get("location") ?? "x:/").searchParams.get("code");
+  if (!code) throw new Error(`consent: ${allowed.status}`);
+  const swapped = await call("/oauth/token", form({ grant_type: "authorization_code", code, client_id, redirect_uri: redirect, code_verifier: verifier }));
+  return ((await swapped.json()) as { access_token: string }).access_token;
+}
 
 const server = createServer(async (req, res) => {
   try {
@@ -223,6 +259,7 @@ const server = createServer(async (req, res) => {
 server.listen(PORT, "127.0.0.1", () => {
   console.log(`Demo Runlight at ${ORIGIN} with ${SITES.length} made-up sites. Launch the debug app with:\n`);
   console.log(`  build/Build/Products/Debug/Runlight.app/Contents/MacOS/Runlight -DemoAddress ${ORIGIN} -DemoToken ${read} -OpenPopover YES -KeepPopoverOpen YES\n`);
+  if (ACCOUNTS) console.log(`Signed in as ${OWNER.email}, whose password is "${OWNER.password}".\n`);
   console.log("Stop with Ctrl-C.");
 });
 const stop = () => {

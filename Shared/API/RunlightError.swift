@@ -21,6 +21,8 @@ enum RunlightError: Error, Equatable, Sendable {
     case notRunlight
     /// Runlight answered with JSON this app couldn't read.
     case decoding(String)
+    /// A problem on this device before anything was sent, such as a file it can't read, in words for the person.
+    case local(String)
 
     var status: Int? {
         switch self {
@@ -74,6 +76,8 @@ enum RunlightError: Error, Equatable, Sendable {
             return "That address didn't answer like a Runlight install."
         case .decoding:
             return "Runlight answered in a way this app doesn't understand. Check for an update."
+        case .local(let words):
+            return words
         }
     }
 

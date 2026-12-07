@@ -1,0 +1,5 @@
+date,country,region,city,visitors,visits,visit_duration,bounces,pageviews
+2026-11-01,US,US-CA,5391959,60,70,4000,20,150
+2026-11-01,CA,CA-ON,6167865,30,35,2000,10,80
+2026-11-01,ZZ,,0,5,5,100,5,5
+2026-11-02,GB,GB-ENG,2643743,40,45,2500,12,90

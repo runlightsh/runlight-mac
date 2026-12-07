@@ -54,6 +54,7 @@ struct SharingSettings: View {
             FailureRow(failure: change.failure)
         }
         .navigationTitle("Sharing")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .alert("Rename Share Link", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renamed)
@@ -143,6 +144,7 @@ struct EmailReportsSettings: View {
             FailureRow(failure: change.failure)
         }
         .navigationTitle("Email reports")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -225,6 +227,7 @@ struct LinkDomainsSettings: View {
             FailureRow(failure: change.failure)
         }
         .navigationTitle("Custom domains")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -246,6 +249,10 @@ struct PeopleSettings: View {
     @State private var change = Change()
     @State private var inviting = false
     @State private var sent: InviteSent?
+    /// Someone the owner is handing the install to, or whose two-factor sign-in is being turned off.
+    @State private var handingTo: Person?
+    @State private var resetting: Person?
+    @State private var password = ""
 
     private static let roles: [(id: String, title: String, detail: String)] = [
         ("admin", "Admin", "Everything except handing over the install"),
@@ -272,6 +279,13 @@ struct PeopleSettings: View {
                                         } label: {
                                             if person.role == role.id { Label(role.title, systemImage: "checkmark") } else { Text(role.title) }
                                         }
+                                    }
+                                    Divider()
+                                    if person.twoFactor == true {
+                                        Button { password = ""; resetting = person } label: { Label("Turn Off Their Two-Factor Sign-In", systemImage: "lock.open") }
+                                    }
+                                    if person.role == "admin", person.site == nil {
+                                        Button(role: .destructive) { password = ""; handingTo = person } label: { Label("Make Them the Owner", systemImage: "crown") }
                                     }
                                 } label: {
                                     Image(systemName: "ellipsis.circle").imageScale(.large)
@@ -313,10 +327,32 @@ struct PeopleSettings: View {
                 ProgressView()
             }
             if let sent { InviteResult(sent: sent) }
+            if let notice = change.notice { Section { Label(notice, systemImage: "checkmark").foregroundStyle(Dash.good) } }
             FailureRow(failure: change.failure)
         }
         .navigationTitle("Team members")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .alert("Make \(handingTo?.email ?? "") the owner?", isPresented: Binding(get: { handingTo != nil }, set: { if !$0 { handingTo = nil } })) {
+            SecureField("Your password", text: $password)
+            Button("Cancel", role: .cancel) {}
+            Button("Make Owner", role: .destructive) {
+                guard let person = handingTo else { return }
+                Task { await change.run { () throws(RunlightError) in try await report.client.handOver(to: person.id, password: password); change.notice = "\(person.email) owns this install now, and you're an admin."; await load() } }
+            }
+        } message: {
+            Text("They get the whole install, and you become an admin. Only they can hand it back.")
+        }
+        .alert("Turn off \(resetting?.email ?? "")'s two-factor sign-in?", isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } })) {
+            SecureField("Your password", text: $password)
+            Button("Cancel", role: .cancel) {}
+            Button("Turn Off", role: .destructive) {
+                guard let person = resetting else { return }
+                Task { await change.run { () throws(RunlightError) in try await report.client.resetTwoFactor(person: person.id, password: password); change.notice = "\(person.email) signs in with only a password now."; await load() } }
+            }
+        } message: {
+            Text("For someone who lost their phone and their recovery codes. They can turn it on again after signing in.")
+        }
         .sheet(isPresented: $inviting) {
             InviteSheet(report: report, site: site) { result in
                 sent = result
@@ -467,6 +503,7 @@ struct TokensSettings: View {
             FailureRow(failure: change.failure)
         }
         .navigationTitle("MCP & API")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -572,6 +609,7 @@ struct MailSettings: View {
             FailureRow(failure: change.failure)
         }
         .navigationTitle("Email service")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -663,6 +701,7 @@ struct AssistantSettings: View {
             FailureRow(failure: change.failure)
         }
         .navigationTitle("AI Assistant")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 

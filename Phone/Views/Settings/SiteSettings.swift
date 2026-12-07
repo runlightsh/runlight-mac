@@ -6,10 +6,21 @@ struct SiteSettingsView: View {
     let report: SiteReport
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var addingSite = false
+    @State private var debugScreen: String?
+
+    private var signedIn: Bool {
+        model.connections.first { $0.id == report.key.connection }?.token?.scope == .account
+    }
 
     var body: some View {
         NavigationStack {
             List {
+                if signedIn {
+                    Section {
+                        NavigationLink { AccountSettings(report: report) } label: { Label("Your account", systemImage: "person.crop.circle") }
+                    }
+                }
                 if let site = model.site(report.key) {
                     Section("This site") {
                         NavigationLink { GeneralSettings(report: report, site: site) } label: { Label("General", systemImage: "slider.horizontal.3") }
@@ -27,6 +38,8 @@ struct SiteSettingsView: View {
                         NavigationLink { TokensSettings(report: report, site: site) } label: { Label("MCP & API", systemImage: "key") }
                         NavigationLink { MailSettings(report: report) } label: { Label("Email service", systemImage: "paperplane") }
                         NavigationLink { AssistantSettings(report: report) } label: { Label("AI Assistant", systemImage: "sparkles") }
+                        NavigationLink { ImportSettings(report: report) } label: { Label("Import", systemImage: "square.and.arrow.down") }
+                        Button { addingSite = true } label: { Label("Add a Site", systemImage: "plus") }
                     } header: {
                         Text("Every site")
                     } footer: {
@@ -34,6 +47,13 @@ struct SiteSettingsView: View {
                     }
                 }
             }
+            .sheet(isPresented: $addingSite) { AddSiteSheet(report: report) }
+            #if DEBUG
+            // `-OpenSettings account` (or import) opens that screen, for the Simulator.
+            .navigationDestination(isPresented: Binding(get: { debugScreen == "account" }, set: { if !$0 { debugScreen = nil } })) { AccountSettings(report: report) }
+            .navigationDestination(isPresented: Binding(get: { debugScreen == "import" }, set: { if !$0 { debugScreen = nil } })) { ImportSettings(report: report) }
+            .task { debugScreen = UserDefaults.standard.string(forKey: "OpenSettings") }
+            #endif
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -111,6 +131,7 @@ private struct GeneralSettings: View {
             FailureRow(failure: change.failure)
         }
         .navigationTitle("General")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if change.running { ProgressView() } else {
@@ -151,6 +172,7 @@ private struct TimeZonePicker: View {
         }
         .searchable(text: $search)
         .navigationTitle("Timezone")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -193,6 +215,7 @@ private struct InstallSettings: View {
             }
         }
         .navigationTitle("Install")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// The tag the dashboard gives the standalone server: the script names its site when the install counts several.
@@ -243,6 +266,7 @@ private struct VitalsSettings: View {
             FailureRow(failure: change.failure)
         }
         .navigationTitle("Core Web Vitals")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -324,5 +348,6 @@ private struct DataSettings: View {
             FailureRow(failure: change.failure)
         }
         .navigationTitle("Data")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

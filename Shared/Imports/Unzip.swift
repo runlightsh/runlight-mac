@@ -1,0 +1,104 @@
+import Compression
+import Foundation
+
+/// Reads the text files in a ZIP, as an export from another analytics service comes: entries stored as they are or
+/// deflated (the two ways ZIP tools write), as the dashboard's unzip.ts reads them. Folders and other kinds are left out.
+enum Unzip {
+    enum Failure: Error { case notZip, damaged }
+
+    static func textFiles(_ data: Data) throws -> [String: String] {
+        let bytes = [UInt8](data)
+        func u16(_ at: Int) -> Int { Int(bytes[at]) | Int(bytes[at + 1]) << 8 }
+        func u32(_ at: Int) -> Int { u16(at) | u16(at + 2) << 16 }
+        guard bytes.count >= 22 else { throw Failure.notZip }
+        // The end of central directory record sits in the last 22 bytes, or before a comment of up to 64 KB.
+        var end = -1
+        var at = bytes.count - 22
+        while at >= max(0, bytes.count - 22 - 0xFFFF) {
+            if u32(at) == 0x0605_4B50 { end = at; break }
+            at -= 1
+        }
+        guard end >= 0 else { throw Failure.notZip }
+        let count = u16(end + 10)
+        var entry = u32(end + 16)
+        var files: [String: String] = [:]
+        for _ in 0..<count {
+            guard entry + 46 <= bytes.count, u32(entry) == 0x0201_4B50 else { throw Failure.damaged }
+            let method = u16(entry + 10)
+            let size = u32(entry + 20)
+            let plainSize = u32(entry + 24)
+            let nameLength = u16(entry + 28)
+            let extraLength = u16(entry + 30)
+            let commentLength = u16(entry + 32)
+            let local = u32(entry + 42)
+            let name = String(decoding: bytes[(entry + 46)..<(entry + 46 + nameLength)], as: UTF8.self)
+            entry += 46 + nameLength + extraLength + commentLength
+            if name.hasSuffix("/") || (method != 0 && method != 8) { continue }
+            // The data starts after the entry's local header, whose name and extra field can differ in length.
+            guard local + 30 <= bytes.count else { throw Failure.damaged }
+            let start = local + 30 + u16(local + 26) + u16(local + 28)
+            guard start + size <= bytes.count else { throw Failure.damaged }
+            let stored = Data(bytes[start..<(start + size)])
+            let plain = method == 0 ? stored : try inflate(stored, size: plainSize)
+            files[String(name.split(separator: "/").last ?? "")] = String(decoding: plain, as: UTF8.self)
+        }
+        return files
+    }
+
+    /// Raw deflate, which is what Apple's COMPRESSION_ZLIB reads.
+    private static func inflate(_ data: Data, size: Int) throws -> Data {
+        let capacity = max(size, 64)
+        var out = Data(count: capacity)
+        let written = out.withUnsafeMutableBytes { target in
+            data.withUnsafeBytes { source in
+                compression_decode_buffer(target.bindMemory(to: UInt8.self).baseAddress!, capacity,
+                                          source.bindMemory(to: UInt8.self).baseAddress!, data.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard written > 0 || size == 0 else { throw Failure.damaged }
+        return out.prefix(written)
+    }
+}
+
+/// A small CSV reader, as the dashboard's: quoted fields, doubled quotes, and commas and newlines inside quotes.
+/// Each row comes back keyed by its header, lowercased and trimmed.
+enum CSV {
+    static func rows(_ text: String) -> [[String: String]] {
+        var rows: [[String]] = []
+        var row: [String] = []
+        var field = ""
+        var quoted = false
+        var characters = Array(text.unicodeScalars)[...]
+        while let c = characters.popFirst() {
+            if quoted {
+                if c == "\"" {
+                    if characters.first == "\"" { field.unicodeScalars.append("\""); characters.removeFirst() } else { quoted = false }
+                } else {
+                    field.unicodeScalars.append(c)
+                }
+            } else if c == "\"" {
+                quoted = true
+            } else if c == "," {
+                row.append(field)
+                field = ""
+            } else if c == "\n" || c == "\r" {
+                if c == "\r", characters.first == "\n" { characters.removeFirst() }
+                row.append(field)
+                field = ""
+                if row.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) { rows.append(row) }
+                row = []
+            } else {
+                field.unicodeScalars.append(c)
+            }
+        }
+        row.append(field)
+        if row.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) { rows.append(row) }
+        guard let header = rows.first else { return [] }
+        let keys = header.map { $0.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "\u{FEFF}", with: "") }
+        return rows.dropFirst().map { cells in
+            var record: [String: String] = [:]
+            for (index, key) in keys.enumerated() { record[key] = index < cells.count ? cells[index].trimmingCharacters(in: .whitespaces) : "" }
+            return record
+        }
+    }
+}

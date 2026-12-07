@@ -1,0 +1,4 @@
+date,operating_system,operating_system_version,visitors,visits,visit_duration,bounces,pageviews
+2026-11-01,Mac,14.6,50,60,4000,20,150
+2026-11-01,iOS,18.1,30,35,2000,15,60
+2026-11-02,GNU/Linux,,8,9,500,3,20

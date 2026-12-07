@@ -7,14 +7,14 @@ import Foundation
 struct RunlightClient: Sendable {
     let baseURL: URL
     let token: String
-    var session: URLSession = .shared
+    var session: URLSession = RunlightClient.cookieless
 
     // MARK: Finding the API
 
     /// Finds where an install serves its API: tries `{url}/api`, then `{url}/runlight/api`, and keeps
     /// the first that answers like Runlight. Needs no token. Accepts what people paste: a bare host,
     /// a trailing slash, the dashboard's address, or the API's own.
-    static func probe(_ input: String, session: URLSession = .shared) async throws(RunlightError) -> (baseURL: URL, info: InstallInfo) {
+    static func probe(_ input: String, session: URLSession = RunlightClient.cookieless) async throws(RunlightError) -> (baseURL: URL, info: InstallInfo) {
         guard let url = normalize(input) else { throw .unreachable("Enter the install's address, like https://example.com/runlight") }
         for candidate in candidates(for: url) {
             do {
@@ -157,6 +157,17 @@ struct RunlightClient: Sendable {
 
     /// Builds the URLRequest Runlight expects: a bearer token, JSON for every write (or it answers
     /// 415), and no caching, since the numbers change by the minute.
+    /// The session every call goes through: one that never keeps or sends cookies. The apps sign in with their
+    /// token alone, and a sign-in cookie an answer sets (as a new password's does) would otherwise ride along on
+    /// later calls and make the install read them as whoever that cookie belongs to.
+    static let cookieless: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration)
+    }()
+
     static func urlRequest(_ request: Request, baseURL: URL, token: String?) -> URLRequest {
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         var base = parts.percentEncodedPath

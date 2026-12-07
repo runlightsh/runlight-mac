@@ -470,3 +470,77 @@ extension RunlightClient {
         return try await written("POST", "/api/assistant/chat", site: nil, Body(site: site, messages: messages, view: view, language: "en"))
     }
 }
+
+extension RunlightClient {
+    // MARK: Your account
+
+    /// The signed-in person's own account. Only an app signed in with Runlight has one.
+    func account() async throws(RunlightError) -> Person {
+        struct Answer: Decodable { let account: Person }
+        let answer: Answer = try await get("/api/account")
+        return answer.account
+    }
+
+    /// Changes your password, which ends every sign-in, this app's included. With `revokeTokens`, the tokens you made stop too.
+    func changePassword(current: String, next: String, revokeTokens: Bool) async throws(RunlightError) {
+        struct Body: Encodable {
+            let current: String
+            let next: String
+            var revokeTokens: Bool?
+        }
+        try await write("POST", "/api/account/password", site: nil, Body(current: current, next: next, revokeTokens: revokeTokens ? true : nil))
+    }
+
+    /// Ends every sign-in to your account, in browsers and apps, this app's included.
+    func signOutEverywhere() async throws(RunlightError) {
+        try await write("POST", "/api/account/sign-out-everywhere", site: nil, [String: String]())
+    }
+
+    struct TwoFactorStart: Decodable, Sendable {
+        let secret: String
+        let uri: String
+    }
+
+    func startTwoFactor(password: String) async throws(RunlightError) -> TwoFactorStart {
+        try await written("POST", "/api/account/2fa/start", site: nil, ["password": password])
+    }
+
+    /// Confirms the first code and answers the recovery codes, shown only this once.
+    func confirmTwoFactor(code: String) async throws(RunlightError) -> [String] {
+        struct Answer: Decodable { let recovery: [String] }
+        let answer: Answer = try await written("POST", "/api/account/2fa/confirm", site: nil, ["code": code])
+        return answer.recovery
+    }
+
+    func newRecoveryCodes(password: String) async throws(RunlightError) -> [String] {
+        struct Answer: Decodable { let recovery: [String] }
+        let answer: Answer = try await written("POST", "/api/account/2fa/recovery", site: nil, ["password": password])
+        return answer.recovery
+    }
+
+    func disableTwoFactor(password: String) async throws(RunlightError) {
+        try await write("POST", "/api/account/2fa/disable", site: nil, ["password": password])
+    }
+
+    // MARK: The team, for the owner and admins
+
+    /// Turns off someone else's two-factor sign-in, for a person who lost their phone and recovery codes.
+    func resetTwoFactor(person id: String, password: String) async throws(RunlightError) {
+        try await remove("/api/people/\(Self.escape(id))/2fa", site: nil, ["password": password])
+    }
+
+    /// Hands the whole install to an admin of every site, and makes you an admin. The owner only.
+    func handOver(to id: String, password: String) async throws(RunlightError) {
+        try await write("POST", "/api/people/\(Self.escape(id))/owner", site: nil, ["password": password])
+    }
+
+    // MARK: Sites
+
+    /// Adds a site, where the install keeps its sites in the dashboard, as the standalone server does. Hostnames
+    /// are one or more domains, separated by commas.
+    func addSite(name: String, hostnames: String, timezone: String) async throws(RunlightError) -> Site {
+        struct Answer: Decodable { let site: Site }
+        let answer: Answer = try await written("POST", "/api/sites", site: nil, ["name": name, "hostnames": hostnames, "timezone": timezone])
+        return answer.site
+    }
+}

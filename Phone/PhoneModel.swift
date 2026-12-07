@@ -32,7 +32,7 @@ final class PhoneModel {
     let session: URLSession
     let now: @Sendable () -> Date
 
-    init(store: ConnectionStore = .standard, vault: TokenVault = Keychain(), session: URLSession = .shared, defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = Date.init) {
+    init(store: ConnectionStore = .standard, vault: TokenVault = Keychain(), session: URLSession = RunlightClient.cookieless, defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = Date.init) {
         self.store = store
         self.vault = vault
         self.session = session

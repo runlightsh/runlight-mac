@@ -1,0 +1,5 @@
+date,device,visitors,visits,visit_duration,bounces,pageviews
+2026-11-01,Desktop,70,80,6000,25,200
+2026-11-01,Laptop,10,12,500,3,20
+2026-11-01,Mobile,40,48,2500,22,80
+2026-11-02,Tablet,5,6,300,2,10

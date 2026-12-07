@@ -1,0 +1,4 @@
+date,hostname,page,visits,visitors,pageviews,total_scroll_depth,total_scroll_depth_visits,total_time_on_page,total_time_on_page_visits
+2026-11-01,example.com,/,100,90,150,6000,80,4500,90
+2026-11-01,example.com,/pricing,40,35,60,2400,30,3000,35
+2026-11-02,example.com,/,70,60,100,4000,50,3000,60

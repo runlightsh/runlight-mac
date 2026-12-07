@@ -1,0 +1,8 @@
+date,source,referrer,utm_source,utm_medium,utm_campaign,utm_content,utm_term,pageviews,visitors,visits,visit_duration,bounces
+2026-11-01,Google,google.com,,,,,,120,50,60,3000,20
+2026-11-01,Direct / None,,,,,,,90,40,45,2000,15
+2026-11-01,Newsletter,,newsletter,email,november,,,30,12,12,900,4
+2026-11-02,Facebook,,,,,,,40,20,22,800,9
+2026-11-02,chatgpt.com,chatgpt.com,,,,,,25,10,10,700,3
+2026-11-02,example-blog.com,example-blog.com/posts/1,,,,,,"15",8,8,400,2
+2026-11-02,Bing,,bing,cpc,brand,ad-1,"run light",12,5,5,100,1
