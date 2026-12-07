@@ -74,6 +74,7 @@ struct LiveSheet: View {
                                     .font(.title3)
                                     .foregroundStyle(Dash.muted)
                             }
+                            LiveMap(live: live)
                             if let minutes = live.minutes, !minutes.isEmpty {
                                 Text("Pageviews, last 30 minutes")
                                     .font(.caption2.weight(.medium))

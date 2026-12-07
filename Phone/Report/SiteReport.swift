@@ -183,6 +183,10 @@ final class SiteReport {
         try await client.breakdown(site: key.site, query: query, dimension: dimension, limit: 100, page: page).rows
     }
 
+    func journeys(steps: Int, start: String?, end: String?, through: String?) async throws(RunlightError) -> JourneysResponse {
+        try await client.journeys(site: key.site, query: query, steps: steps, start: start, end: end, through: through)
+    }
+
     func eventProps(_ event: String, key: String? = nil) async throws(RunlightError) -> EventPropsResponse {
         try await client.eventProps(site: self.key.site, query: query, event: event, key: key)
     }

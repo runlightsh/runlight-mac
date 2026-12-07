@@ -53,9 +53,9 @@ private struct SiteReportView: View {
                         MetricChart(report: report)
                     }
                     LiveBox(report: report, openLive: { showingLive = true }).id("live")
-                    BreakdownBox(report: report, title: "Pages", tabs: [.init("Top", "page"), .init("Entry", "entry"), .init("Exit", "exit")]).id("pages")
+                    BreakdownBox(report: report, title: "Pages", tabs: [.init("Top", "page"), .init("Entry", "entry"), .init("Exit", "exit")], journeys: true).id("pages")
                     BreakdownBox(report: report, title: "Sources", tabs: [.init("Channels", "channel"), .init("Sources", "source"), .init("Referrers", "referrer")]).id("sources")
-                    BreakdownBox(report: report, title: "Locations", tabs: [.init("Countries", "country"), .init("Regions", "region"), .init("Cities", "city")]).id("locations")
+                    BreakdownBox(report: report, title: "Locations", tabs: [.init("Countries", "country"), .init("Regions", "region"), .init("Cities", "city")], map: true).id("locations")
                     RhythmBox(report: report).id("rhythm")
                     BreakdownBox(report: report, title: "AI agents", tabs: [.init("Agents", "ai_agent"), .init("Pages", "ai_page")]).id("ai")
                     BreakdownBox(report: report, title: "Devices", tabs: [.init("Device", "device"), .init("Browser", "browser"), .init("OS", "os"), .init("Screen", "screen"), .init("Language", "language")]).id("devices")

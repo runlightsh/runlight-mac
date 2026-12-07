@@ -159,15 +159,44 @@ struct BreakdownBox: View {
     let report: SiteReport
     let title: String
     let tabs: [BoxTab]
+    /// Pages has a button for Journeys, and Locations one for the map, as on the dashboard.
+    var journeys = false
+    var map = false
     @State private var tab: BoxTab?
+    @State private var showingMap = false
+    @State private var showingJourneys = false
+    @State private var mapRows: [BreakdownRow]?
 
     var body: some View {
         let current = tab ?? tabs[0]
         let rows = report.rows(for: current.dimension)
         Card(title: title) {
-            if tabs.count > 1 {
-                DashTabs(tabs: tabs.map { ($0.title, $0) }, selection: Binding(get: { current }, set: { tab = $0 }))
+            HStack(spacing: 8) {
+                if tabs.count > 1 {
+                    DashTabs(tabs: tabs.map { ($0.title, $0) }, selection: Binding(get: { current }, set: { tab = $0; showingMap = false }))
+                }
+                if journeys {
+                    Button { showingJourneys = true } label: {
+                        Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").frame(height: 34)
+                    }
+                    .buttonStyle(.dash)
+                    .accessibilityLabel("Journeys")
+                }
+                if map {
+                    Button { showingMap.toggle() } label: {
+                        Image(systemName: showingMap ? "list.bullet" : "map").frame(height: 34)
+                    }
+                    .buttonStyle(.dash)
+                    .accessibilityLabel(showingMap ? "Show the list" : "Show the map")
+                }
             }
+            if showingMap {
+                if let mapRows {
+                    CountryMap(rows: mapRows) { country in report.addFilter(ReportFilter(dimension: "country", value: country)) }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 160)
+                }
+            } else {
             if BreakdownRows.shared(current.dimension), let rows, !rows.isEmpty {
                 ShareStrip(parts: rows.prefix(8).map { .init(id: $0.value, label: DimensionText.label($0.value, dimension: current.dimension), value: Double($0.visitors)) })
             }
@@ -182,8 +211,22 @@ struct BreakdownBox: View {
                 }
                 .buttonStyle(.dash)
             }
+            }
         }
         .task(id: current.dimension) { await report.want(current.dimension) }
+        .task(id: showingMap ? report.query : nil) {
+            guard showingMap else { return }
+            mapRows = try? await report.more("country", page: 1)
+        }
+        .sheet(isPresented: $showingJourneys) { JourneysSheet(report: report) }
+        #if DEBUG
+        // `-ShowMap YES` opens the Locations map, and `-OpenSheet journeys` the Journeys sheet, for the Simulator.
+        .task {
+            if map, UserDefaults.standard.bool(forKey: "ShowMap") { showingMap = true }
+            try? await Task.sleep(for: .seconds(4))
+            if journeys, UserDefaults.standard.string(forKey: "OpenSheet") == "journeys" { showingJourneys = true }
+        }
+        #endif
     }
 }
 

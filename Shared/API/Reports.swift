@@ -212,3 +212,38 @@ extension RunlightClient {
         try await get("/api/realtime", ["site": site, "cities": "1"])
     }
 }
+
+/// `GET /api/journeys`: the top pages at each step of a visit, how many went no further, and the commonest paths.
+struct JourneysResponse: Codable, Equatable, Sendable {
+    struct Column: Codable, Equatable, Sendable {
+        struct Item: Codable, Equatable, Sendable {
+            let value: String
+            let visits: Int
+        }
+
+        let items: [Item]
+        let visits: Int
+        var left: Int?
+    }
+
+    struct JourneyPath: Codable, Equatable, Sendable {
+        let pages: [String]
+        let visits: Int
+    }
+
+    let visits: Int
+    let columns: [Column]
+    let paths: [JourneyPath]
+    var sampled: Int?
+}
+
+extension RunlightClient {
+    /// `through` follows one page at one step, as `step:page`, the step counted from 0.
+    func journeys(site: String, query: ReportQuery, steps: Int, start: String?, end: String?, through: String?) async throws(RunlightError) -> JourneysResponse {
+        var extra = ["steps": String(steps)]
+        if let start { extra["start"] = start }
+        if let end { extra["end"] = end }
+        if let through { extra["through"] = through }
+        return try await report("/api/journeys", site: site, query: query, extra)
+    }
+}
