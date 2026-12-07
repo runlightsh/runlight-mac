@@ -247,3 +247,56 @@ extension RunlightClient {
         return try await report("/api/journeys", site: site, query: query, extra)
     }
 }
+
+/// `GET /api/goals/:id`: one goal's conversions over the range, and by channel, source, and page.
+struct GoalDetail: Codable, Sendable {
+    struct Totals: Codable, Sendable {
+        let conversions: Int
+        let visitors: Int
+        var revenue: Double?
+        let rate: Double
+    }
+
+    struct Point: Codable, Sendable {
+        let start: Date
+        let conversions: Int
+        var revenue: Double?
+    }
+
+    struct Row: Codable, Sendable {
+        let value: String
+        let conversions: Int
+        var visitors: Int?
+        var revenue: Double?
+    }
+
+    let goal: Goal
+    let totals: Totals
+    let series: [Point]
+    var channels: [Row]?
+    var sources: [Row]?
+    var pages: [Row]?
+}
+
+extension RunlightClient {
+    func goalDetail(site: String, id: String, query: ReportQuery) async throws(RunlightError) -> GoalDetail {
+        try await report("/api/goals/\(Self.escape(id))", site: site, query: query)
+    }
+
+    func linkDetail(site: String, id: String, query: ReportQuery) async throws(RunlightError) -> LinkDetail {
+        try await report("/api/links/\(Self.escape(id))", site: site, query: query)
+    }
+
+    /// A report's rows as the CSV file the dashboard exports, saved to a temporary file named for it.
+    func exportCSV(site: String, query: ReportQuery, dimension: String, name: String) async throws(RunlightError) -> URL {
+        var parameters = query.parameters
+        parameters["site"] = site
+        parameters["dimension"] = dimension
+        parameters["format"] = "csv"
+        parameters["limit"] = "1000"
+        let data = try await raw(Request(method: "GET", path: "/api/breakdown", query: parameters, repeated: query.filterItems))
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(name).csv")
+        do { try data.write(to: file) } catch { throw .local("The CSV couldn't be saved on this phone.") }
+        return file
+    }
+}

@@ -333,6 +333,7 @@ struct ConversionsBox: View {
     let report: SiteReport
     @State private var tab = "goals"
     @State private var editingGoal: GoalSheet?
+    @State private var openGoal: GoalSheet?
     @State private var editingFunnel: FunnelSheet?
 
     var body: some View {
@@ -355,6 +356,7 @@ struct ConversionsBox: View {
             }
         }
         .sheet(item: $editingGoal) { sheet in GoalEditor(report: report, goal: sheet.goal) }
+        .sheet(item: $openGoal) { sheet in if let goal = sheet.goal { GoalDetailSheet(report: report, goal: goal) } }
         .sheet(item: $editingFunnel) { sheet in FunnelEditor(report: report, funnel: sheet.funnel) }
         #if DEBUG
         // `-OpenSheet goal` (or edit-goal, funnel, edit-funnel) opens that editor once loaded, for the Simulator.
@@ -363,6 +365,7 @@ struct ConversionsBox: View {
             switch UserDefaults.standard.string(forKey: "OpenSheet") {
             case "goal": editingGoal = GoalSheet(goal: nil)
             case "edit-goal": editingGoal = GoalSheet(goal: report.goals?.goals.first?.goal)
+            case "goal-detail": openGoal = GoalSheet(goal: report.goals?.goals.first?.goal)
             case "funnel": editingFunnel = FunnelSheet(funnel: nil)
             case "edit-funnel": tab = "funnels"; editingFunnel = report.funnels?.funnels.first.map { FunnelSheet(funnel: $0) }
             default: break
@@ -380,11 +383,8 @@ struct ConversionsBox: View {
     private func goalRow(_ result: GoalResult) -> BarList.Row {
         let revenue: Double = result.numbers.revenue ?? 0
         let aside: String? = revenue > 0 ? Money.text(revenue, currency: result.goal.currency) : nil
-        var action: (@MainActor () -> Void)?
-        if report.canEdit {
-            let goal = result.goal
-            action = { editingGoal = GoalSheet(goal: goal) }
-        }
+        let goal = result.goal
+        let action: (@MainActor () -> Void)? = { openGoal = GoalSheet(goal: goal) }
         return BarList.Row(id: result.goal.id, label: result.goal.name, value: result.numbers.conversions,
                            note: NumberText.share(result.numbers.rate), aside: aside, action: action)
     }

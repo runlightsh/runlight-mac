@@ -296,6 +296,7 @@ struct FullBreakdownList: View {
         .background(Dash.page)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { ExportButton(report: report, dimension: tab.dimension, name: "\(report.key.site) \(tab.title.lowercased())") } }
     }
 
     private func next() async {

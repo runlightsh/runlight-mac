@@ -313,6 +313,7 @@ struct LinkEditor: View {
                         ShareLink(item: short) { Label("Share Link", systemImage: "square.and.arrow.up") }
                     }
                 }
+                if let link { LinkClicksSection(report: report, link: link) }
                 if report.canEdit {
                     Section {
                         TextField("Destination, like https://example.com/sale", text: $input.url)
