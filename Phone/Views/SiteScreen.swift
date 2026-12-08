@@ -228,6 +228,13 @@ private struct ReportControls: View {
         }
         .sheet(isPresented: $choosingDates) { DateRangeSheet(report: report) }
         .sheet(isPresented: $filtering) { FilterSheet(report: report) }
+        #if DEBUG
+        // `-OpenSheet filter` opens the filter form, for the Simulator.
+        .task {
+            try? await Task.sleep(for: .seconds(4))
+            if UserDefaults.standard.string(forKey: "OpenSheet") == "filter" { filtering = true }
+        }
+        #endif
     }
 
     private var compareTitle: String {
@@ -269,20 +276,23 @@ private struct Headline: View {
     var body: some View {
         if let visitors = report.stats?.stats.visitors {
             (Text("\(visitors.formatted(.number)) \(visitors == 1 ? "person" : "people")").fontWeight(.bold).foregroundColor(Dash.ink)
-                + Text(" visited \(rangePhrase).").foregroundColor(Dash.muted))
+                + Text(" visited \(report.query.rangePhrase).").foregroundColor(Dash.muted))
                 .font(.title3)
                 .padding(.top, 4)
         }
     }
+}
 
-    private var rangePhrase: String {
-        switch report.query.span {
+private extension ReportQuery {
+    /// The range as it ends a sentence: "today", "in the last 30 days", "since the start".
+    var rangePhrase: String {
+        switch span {
         case .period(let id):
             switch id {
             case "today": "today"
             case "yesterday": "yesterday"
             case "all": "since the start"
-            default: "in the \(report.query.title.prefix(1).lowercased() + report.query.title.dropFirst())"
+            default: "in the \(title.prefix(1).lowercased() + title.dropFirst())"
                 .replacingOccurrences(of: "in the this ", with: "this ")
                 .replacingOccurrences(of: "in the last month", with: "last month")
             }
@@ -321,13 +331,25 @@ private struct DateRangeSheet: View {
     }
 }
 
-/// Adds a filter by hand: what to match on, how, and the value.
+/// Adds a filter by hand: what to match on, how, and the value, picked from the values seen in this range (as the
+/// dashboard's filter offers them) or typed.
 private struct FilterSheet: View {
     let report: SiteReport
     @Environment(\.dismiss) private var dismiss
-    @State private var dimension = "page"
+    @State private var dimension = Self.firstDimension
     @State private var op = "is"
     @State private var value = ""
+    /// The values seen for the dimension, most visitors first; nil while they load.
+    @State private var seen: [BreakdownRow]?
+    @State private var failure: RunlightError?
+
+    /// Page, or in a debug build the one `-FilterDimension` names, for the Simulator.
+    private static var firstDimension: String {
+        #if DEBUG
+        if let named = UserDefaults.standard.string(forKey: "FilterDimension"), dimensions.contains(named) { return named }
+        #endif
+        return "page"
+    }
 
     private static let dimensions = ["page", "entry", "exit", "hostname", "channel", "source", "referrer", "country", "region", "city",
                                      "device", "browser", "os", "screen", "language", "event", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"]
@@ -335,22 +357,44 @@ private struct FilterSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Picker("Match", selection: $dimension) {
-                    ForEach(Self.dimensions, id: \.self) { Text(DimensionText.title($0)).tag($0) }
-                }
-                Picker("How", selection: $op) {
-                    Text("is").tag("is")
-                    Text("is not").tag("not")
-                    Text("contains").tag("contains")
-                }
-                .pickerStyle(.segmented)
-                TextField(dimension == "country" ? "Two-letter code, like US" : "Value", text: $value)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
                 Section {
+                    Picker("Match", selection: $dimension) {
+                        ForEach(Self.dimensions, id: \.self) { Text(DimensionText.title($0)).tag($0) }
+                    }
+                    Picker("How", selection: $op) {
+                        Text("is").tag("is")
+                        Text("is not").tag("not")
+                        Text("contains").tag("contains")
+                    }
+                    .pickerStyle(.segmented)
+                    TextField(placeholder, text: $value)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit { if ready { add() } }
+                } footer: {
                     Text("Tapping any row in a report filters by it too.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                }
+                Section {
+                    if let failure {
+                        ErrorText(failure.message).font(.subheadline)
+                    } else if let seen {
+                        let shown = matching(seen)
+                        if shown.isEmpty {
+                            Text(seen.isEmpty ? "Nothing seen in this range." : "None of the values seen match.")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(shown, id: \.value) { row in
+                            suggestion(row)
+                        }
+                    } else {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Loading values").foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Seen \(report.query.rangePhrase)")
                 }
             }
             .navigationTitle("Add a Filter")
@@ -358,17 +402,77 @@ private struct FilterSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
-                        let trimmed = value.trimmingCharacters(in: .whitespaces)
-                        report.addFilter(ReportFilter(dimension: dimension == "entry" || dimension == "exit" ? "page" : dimension, op: op,
-                                                      value: dimension == "country" ? trimmed.uppercased() : trimmed))
-                        dismiss()
-                    }
-                    .disabled(value.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Add") { add() }.disabled(!ready)
                 }
             }
+            .onChange(of: dimension) { value = "" }
+            .task(id: "\(dimension)|\(report.query.hashValue)") { await loadSeen() }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private var placeholder: String {
+        if op == "contains" { return "Part of the value" }
+        return dimension == "country" ? "Two-letter code, like US, or pick one" : "Value, or pick one below"
+    }
+
+    private var ready: Bool { !value.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Values with no text of their own (Direct, none) can't be typed, so they are left out; tapping their row in a
+    /// report still filters by them. What is typed narrows the list, matching a value or what it is shown as.
+    private func matching(_ rows: [BreakdownRow]) -> [BreakdownRow] {
+        let typed = value.trimmingCharacters(in: .whitespaces)
+        let found = rows.filter { !$0.value.isEmpty }
+        guard !typed.isEmpty, !found.contains(where: { $0.value == typed }) else { return found }
+        return found.filter { $0.value.localizedCaseInsensitiveContains(typed) || label($0).localizedCaseInsensitiveContains(typed) }
+    }
+
+    private func label(_ row: BreakdownRow) -> String { DimensionText.label(row.value, dimension: dimension) }
+
+    private func suggestion(_ row: BreakdownRow) -> some View {
+        let picked = row.value == value
+        let count = dimension == "event" ? (row.events ?? row.visitors) : row.visitors
+        return Button {
+            value = row.value
+        } label: {
+            HStack(spacing: 8) {
+                if dimension == "country", let flag = DimensionText.flag(row.value) { Text(flag) }
+                Text(label(row))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text(NumberText.compact(count))
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.lamp)
+                    .opacity(picked ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label(row)), \(count) \(dimension == "event" ? "events" : "visitors")")
+        .accessibilityAddTraits(picked ? [.isSelected] : [])
+    }
+
+    private func loadSeen() async {
+        seen = nil
+        failure = nil
+        do throws(RunlightError) {
+            seen = try await report.suggestions(for: dimension)
+        } catch {
+            if !Task.isCancelled { failure = error }
+        }
+    }
+
+    private func add() {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        report.addFilter(ReportFilter(dimension: dimension == "entry" || dimension == "exit" ? "page" : dimension, op: op,
+                                      value: dimension == "country" ? trimmed.uppercased() : trimmed))
+        dismiss()
     }
 }
 

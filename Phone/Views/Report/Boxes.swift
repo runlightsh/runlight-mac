@@ -135,6 +135,23 @@ struct BarList: View {
     }
 }
 
+/// What a box shows when its rows could not be fetched: why, and a button to ask again.
+struct RowsFailed: View {
+    let failure: RunlightError
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            ErrorText(failure.message)
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Try Again", action: retry)
+                .buttonStyle(.dash)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
 /// A row that darkens a little while pressed.
 private struct BarRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -200,9 +217,13 @@ struct BreakdownBox: View {
             if BreakdownRows.shared(current.dimension), let rows, !rows.isEmpty {
                 ShareStrip(parts: rows.prefix(8).map { .init(id: $0.value, label: DimensionText.label($0.value, dimension: current.dimension), value: Double($0.visitors)) })
             }
-            BarList(rows: rows.map { BreakdownRows.rows($0.prefix(8), dimension: current.dimension, report: report) },
-                    empty: "Nothing in this range yet",
-                    columns: BreakdownRows.columns(current))
+            if rows == nil, let failure = report.rowFailures[current.dimension] {
+                RowsFailed(failure: failure) { report.want(current.dimension) }
+            } else {
+                BarList(rows: rows.map { BreakdownRows.rows($0.prefix(8), dimension: current.dimension, report: report) },
+                        empty: "Nothing in this range yet",
+                        columns: BreakdownRows.columns(current))
+            }
             if (rows?.count ?? 0) >= 8 {
                 NavigationLink {
                     FullBreakdownList(report: report, title: "\(title): \(current.title)", tab: current)
@@ -213,7 +234,7 @@ struct BreakdownBox: View {
             }
             }
         }
-        .task(id: current.dimension) { await report.want(current.dimension) }
+        .task(id: current.dimension) { report.want(current.dimension) }
         .task(id: showingMap ? report.query : nil) {
             guard showingMap else { return }
             mapRows = try? await report.more("country", page: 1)

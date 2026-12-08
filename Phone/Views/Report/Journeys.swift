@@ -143,9 +143,11 @@ private struct StepCard: View {
     }
 }
 
-/// The commonest whole paths, each with its pages in order.
+/// The commonest whole paths, each with its pages in order: ten, as on the dashboard, and ten more each time
+/// Show more is tapped.
 private struct PathsCard: View {
     let journeys: JourneysResponse
+    @State private var shown = 10
 
     var body: some View {
         let covered = journeys.paths.reduce(0) { $0 + $1.visits }
@@ -154,7 +156,7 @@ private struct PathsCard: View {
                 .font(.footnote)
                 .foregroundStyle(Dash.muted)
             VStack(spacing: 10) {
-                ForEach(Array(journeys.paths.enumerated()), id: \.offset) { _, path in
+                ForEach(Array(journeys.paths.prefix(shown).enumerated()), id: \.offset) { _, path in
                     HStack(alignment: .top, spacing: 10) {
                         FlowLayout(spacing: 4, lineSpacing: 4) {
                             ForEach(Array(path.pages.enumerated()), id: \.offset) { index, page in
@@ -163,6 +165,8 @@ private struct PathsCard: View {
                                     Text(page)
                                         .font(.footnote)
                                         .foregroundStyle(Dash.ink)
+                                        .lineLimit(2)
+                                        .truncationMode(.middle)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 3)
                                         .background(RoundedRectangle(cornerRadius: 5).fill(Dash.bar))
@@ -173,16 +177,28 @@ private struct PathsCard: View {
                                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Dash.faint)
                                     Text("Left the site here").font(.footnote).foregroundStyle(Dash.faint)
                                 }
+                                // The chips' own padding, so this lines up with the pages before it.
+                                .padding(.vertical, 3)
                             }
                         }
-                        Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Text(NumberText.compact(path.visits))
                             .font(.subheadline.weight(.semibold))
                             .monospacedDigit()
+                            .fixedSize()
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
+            if journeys.paths.count > shown {
+                Button {
+                    shown += 10
+                } label: {
+                    Label("Show more", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.dash)
+            }
         }
+        .onChange(of: journeys.visits) { shown = 10 }
     }
 }

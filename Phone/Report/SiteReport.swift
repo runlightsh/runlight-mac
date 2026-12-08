@@ -71,6 +71,8 @@ final class SiteReport {
     private(set) var stats: StatsResponse?
     private(set) var series: SeriesResponse?
     private(set) var rows: [String: [BreakdownRow]] = [:]
+    /// Why a box's rows could not be fetched, so it can say so and offer to try again instead of spinning.
+    private(set) var rowFailures: [String: RunlightError] = [:]
     private(set) var rhythm: RhythmResponse?
     private(set) var vitals: VitalsResponse?
     private(set) var goals: GoalsResponse?
@@ -84,6 +86,8 @@ final class SiteReport {
     private var generation = 0
     /// The dimensions the boxes are showing, fetched again whenever the query changes.
     private var wanted: Set<String> = []
+    /// The dimensions being fetched on their own right now, so a box scrolled away and back doesn't ask twice.
+    private var fetching: Set<String> = []
 
     /// Whether this connection may add and change goals, funnels, and links.
     let canEdit: Bool
@@ -155,28 +159,51 @@ final class SiteReport {
         self.goals = try? results.4.get()
         self.funnels = try? results.5.get()
         self.links = try? results.6.get()
-        rows = results.7
+        rows = results.7.compactMapValues { try? $0.get() }
+        rowFailures = results.7.compactMapValues { result in
+            if case .failure(let error) = result { error } else { nil }
+        }
         loading = false
-        // Boxes opened while this load ran asked under the same turn, and the line above dropped their rows.
+        // Boxes opened while this load ran asked under the same turn, and the lines above dropped their rows.
         for dimension in wanted.subtracting(dimensions) {
-            Task { await fetch(dimension) }
+            fetchAlone(dimension)
         }
     }
 
     /// The rows a box's tab shows, fetched the first time the tab is opened.
     func rows(for dimension: String) -> [BreakdownRow]? { rows[dimension] }
 
-    func want(_ dimension: String) async {
-        guard !wanted.contains(dimension) else { return }
+    /// Asks for a box's rows unless they are here or on their way. The fetch belongs to the report rather than the
+    /// box, so scrolling the box out of sight (which ends its task) can't leave it spinning with nothing coming.
+    func want(_ dimension: String) {
         wanted.insert(dimension)
-        await fetch(dimension)
+        guard rows[dimension] == nil, !fetching.contains(dimension) else { return }
+        fetchAlone(dimension)
     }
 
-    private func fetch(_ dimension: String) async {
+    private func fetchAlone(_ dimension: String) {
+        fetching.insert(dimension)
+        rowFailures[dimension] = nil
         let turn = generation
-        let found = try? await client.breakdown(site: key.site, query: query, dimension: dimension)
-        guard turn == generation, let found else { return }
-        rows[dimension] = found.rows
+        Task {
+            defer { fetching.remove(dimension) }
+            let result = await Self.attempt { [client, key, query] in try await client.breakdown(site: key.site, query: query, dimension: dimension) }
+            guard turn == generation else { return }
+            switch result {
+            case .success(let found): rows[dimension] = found.rows
+            case .failure(let error): rowFailures[dimension] = error
+            }
+        }
+    }
+
+    /// Values seen for a dimension in this range, for the filter form to offer, leaving out any filter already on
+    /// that dimension (as the dashboard does), so the other values still show.
+    func suggestions(for dimension: String) async throws(RunlightError) -> [BreakdownRow] {
+        var scoped = query
+        let filtered = dimension == "entry" || dimension == "exit" ? "page" : dimension
+        scoped.filters.removeAll { $0.dimension == filtered }
+        scoped.compare = "off"
+        return try await client.breakdown(site: key.site, query: scoped, dimension: dimension, limit: 50).rows
     }
 
     /// A longer list for one dimension, a page at a time, for the screen behind Show more.
@@ -210,13 +237,13 @@ final class SiteReport {
         do { return .success(try await work()) } catch { return .failure(error as? RunlightError ?? .unreachable(error.localizedDescription)) }
     }
 
-    private static func breakdowns(_ client: RunlightClient, site: String, query: ReportQuery, dimensions: Set<String>) async -> [String: [BreakdownRow]] {
-        await withTaskGroup(of: (String, [BreakdownRow]?).self) { group in
+    private static func breakdowns(_ client: RunlightClient, site: String, query: ReportQuery, dimensions: Set<String>) async -> [String: Result<[BreakdownRow], RunlightError>] {
+        await withTaskGroup(of: (String, Result<[BreakdownRow], RunlightError>).self) { group in
             for dimension in dimensions {
-                group.addTask { (dimension, try? await client.breakdown(site: site, query: query, dimension: dimension).rows) }
+                group.addTask { (dimension, await attempt { try await client.breakdown(site: site, query: query, dimension: dimension).rows }) }
             }
-            var found: [String: [BreakdownRow]] = [:]
-            for await (dimension, rows) in group { if let rows { found[dimension] = rows } }
+            var found: [String: Result<[BreakdownRow], RunlightError>] = [:]
+            for await (dimension, result) in group { found[dimension] = result }
             return found
         }
     }

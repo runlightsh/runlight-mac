@@ -243,13 +243,17 @@ struct EventsBox: View {
 
     var body: some View {
         Card(title: "Events") {
-            BarList(rows: report.rows(for: "event").map { rows in
-                rows.prefix(8).map { row in
-                    BarList.Row(id: row.value, label: row.value, value: row.events ?? row.visitors, note: nil, action: { opened = EventName(name: row.value) })
-                }
-            }, empty: "No events in this range", columns: ("Event", nil, "Events"))
+            if report.rows(for: "event") == nil, let failure = report.rowFailures["event"] {
+                RowsFailed(failure: failure) { report.want("event") }
+            } else {
+                BarList(rows: report.rows(for: "event").map { rows in
+                    rows.prefix(8).map { row in
+                        BarList.Row(id: row.value, label: row.value, value: row.events ?? row.visitors, note: nil, action: { opened = EventName(name: row.value) })
+                    }
+                }, empty: "No events in this range", columns: ("Event", nil, "Events"))
+            }
         }
-        .task { await report.want("event") }
+        .task { report.want("event") }
         .sheet(item: $opened) { event in EventPropsSheet(report: report, event: event.name) }
     }
 
@@ -485,11 +489,17 @@ struct LinksBox: View {
     var body: some View {
         Card(title: "Links", trailing: report.canEdit ? AnyView(AddButton(label: "Add a short link") { opened = LinkSheet(link: nil) }) : nil) {
             BarList(rows: report.links.map { response in
-                response.links.sorted { ($0.clicks ?? 0) > ($1.clicks ?? 0) }.prefix(10).map { link in
-                    BarList.Row(id: link.id, label: link.name.isEmpty ? "/\(link.slug)" : link.name, value: link.clicks ?? 0,
-                                aside: link.name.isEmpty ? nil : "/\(link.slug)", action: { opened = LinkSheet(link: link) })
-                }
+                Self.rows(Self.byClicks(response.links).prefix(10)) { opened = LinkSheet(link: $0) }
             }, empty: report.canEdit ? "No short links yet. Add one with the plus button." : "No short links yet.", columns: ("Link", nil, "Clicks"))
+            // As on the dashboard: the ten with the most clicks here, and every link behind Show more.
+            if let links = report.links?.links, links.count > 10 {
+                NavigationLink {
+                    AllLinksList(report: report)
+                } label: {
+                    Label("Show more", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.dash)
+            }
         }
         .sheet(item: $opened) { sheet in LinkEditor(report: report, link: sheet.link) }
         #if DEBUG
@@ -507,6 +517,46 @@ struct LinksBox: View {
     struct LinkSheet: Identifiable {
         let link: ShortLink?
         let id = UUID()
+    }
+
+    /// Most clicks first, and the newest first among links with the same clicks.
+    static func byClicks(_ links: [ShortLink]) -> [ShortLink] {
+        links.sorted { ($0.clicks ?? 0) != ($1.clicks ?? 0) ? ($0.clicks ?? 0) > ($1.clicks ?? 0) : ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+    }
+
+    static func rows(_ links: some Sequence<ShortLink>, open: @escaping @MainActor (ShortLink) -> Void) -> [BarList.Row] {
+        links.map { link in
+            BarList.Row(id: link.id, label: link.name.isEmpty ? "/\(link.slug)" : link.name, value: link.clicks ?? 0,
+                        aside: link.name.isEmpty ? nil : "/\(link.slug)", action: { open(link) })
+        }
+    }
+}
+
+/// Every short link, by clicks in the range. Tapping one shows it, as in the box.
+struct AllLinksList: View {
+    let report: SiteReport
+    @State private var opened: LinksBox.LinkSheet?
+
+    var body: some View {
+        ScrollView {
+            Card {
+                BarList(rows: report.links.map { LinksBox.rows(LinksBox.byClicks($0.links)) { opened = LinksBox.LinkSheet(link: $0) } },
+                        empty: "No short links yet.", columns: ("Link", nil, "Clicks"))
+            }
+            .padding()
+        }
+        .background(Dash.page)
+        .navigationTitle("Links")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if report.canEdit {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { opened = LinksBox.LinkSheet(link: nil) } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Add a short link")
+                }
+            }
+        }
+        .sheet(item: $opened) { sheet in LinkEditor(report: report, link: sheet.link) }
     }
 }
 

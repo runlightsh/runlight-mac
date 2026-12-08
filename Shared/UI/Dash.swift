@@ -38,42 +38,71 @@ enum Dash {
     static let radiusSmall: CGFloat = 9
 }
 
-/// The dashboard's small bordered tab group, scrolling sideways when its tabs don't fit.
+/// The dashboard's small bordered tab group. It hugs its tabs when they fit; when they don't (five tabs, or
+/// larger text), the group stretches to the width it has and its tabs scroll sideways inside it, keeping the
+/// picked one in view, so it never runs past the edge of its box.
 struct DashTabs<Value: Hashable>: View {
     let tabs: [(title: String, value: Value)]
     @Binding var selection: Value
 
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Dash.radiusSmall, style: .continuous) }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                ForEach(tabs, id: \.value) { tab in
-                    let selected = tab.value == selection
-                    Button {
-                        selection = tab.value
-                    } label: {
-                        Text(tab.title)
-                            .font(.subheadline.weight(selected ? .medium : .regular))
-                            .foregroundStyle(selected ? Dash.ink : Dash.muted)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background {
-                                if selected {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(Dash.card)
-                                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Dash.line))
-                                        .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
-                                }
-                            }
+        ViewThatFits(in: .horizontal) {
+            row
+                .padding(2)
+                .background(shape.fill(Dash.sunk))
+                .overlay(shape.strokeBorder(Dash.line))
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    // Room after the last tab, so it can scroll clear of the fade that hints there are more.
+                    row.padding(2).padding(.trailing, 20)
+                }
+                .mask {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing).frame(width: 24)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? [.isSelected] : [])
+                }
+                .background(shape.fill(Dash.sunk))
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(Dash.line))
+                .onAppear { proxy.scrollTo(selection, anchor: .center) }
+                .onChange(of: selection) { _, picked in
+                    withAnimation(.snappy) { proxy.scrollTo(picked, anchor: .center) }
                 }
             }
-            .padding(2)
-            .background(RoundedRectangle(cornerRadius: Dash.radiusSmall, style: .continuous).fill(Dash.sunk))
-            .overlay(RoundedRectangle(cornerRadius: Dash.radiusSmall, style: .continuous).strokeBorder(Dash.line))
         }
-        .scrollClipDisabled()
+    }
+
+    private var row: some View {
+        HStack(spacing: 2) {
+            ForEach(tabs, id: \.value) { tab in
+                let selected = tab.value == selection
+                Button {
+                    selection = tab.value
+                } label: {
+                    Text(tab.title)
+                        .font(.subheadline.weight(selected ? .medium : .regular))
+                        .foregroundStyle(selected ? Dash.ink : Dash.muted)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Dash.card)
+                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Dash.line))
+                                    .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .id(tab.value)
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            }
+        }
     }
 }
 
@@ -143,7 +172,7 @@ struct FlowLayout: Layout {
         let width = proposal.width ?? .infinity
         var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
         for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
+            let size = Self.size(of: view, within: width)
             if x > 0, x + size.width > width {
                 y += line + lineSpacing
                 x = 0
@@ -159,7 +188,7 @@ struct FlowLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
         for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
+            let size = Self.size(of: view, within: bounds.width)
             if x > bounds.minX, x + size.width > bounds.maxX {
                 y += line + lineSpacing
                 x = bounds.minX
@@ -169,5 +198,13 @@ struct FlowLayout: Layout {
             x += size.width + spacing
             line = max(line, size.height)
         }
+    }
+
+    /// A view's natural size, or, when that is wider than a whole line, its size at the line's width, so a long
+    /// piece of text wraps or truncates inside the layout instead of running past its edge.
+    private static func size(of view: LayoutSubview, within width: CGFloat) -> CGSize {
+        let natural = view.sizeThatFits(.unspecified)
+        guard width.isFinite, natural.width > width else { return natural }
+        return view.sizeThatFits(ProposedViewSize(width: width, height: nil))
     }
 }
