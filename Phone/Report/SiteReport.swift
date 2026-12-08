@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// One of the six numbers the dashboard shows across its top, which the chart follows when tapped.
 enum ReportMetric: String, CaseIterable, Identifiable, Sendable {
@@ -15,6 +16,19 @@ enum ReportMetric: String, CaseIterable, Identifiable, Sendable {
         case .viewsPerVisit: "Views per visit"
         case .bounceRate: "Bounce rate"
         case .visitDuration: "Visit duration"
+        }
+    }
+
+    /// The metric's colour on its card and in the chart, fixed whatever else is charted. As on the dashboard, Visit
+    /// duration takes the violet (its seventh slot), since the green sat too close to Pageviews.
+    var color: Color {
+        switch self {
+        case .visitors: Dash.series[0]
+        case .visits: Dash.series[1]
+        case .pageviews: Dash.series[2]
+        case .viewsPerVisit: Dash.series[3]
+        case .bounceRate: Dash.series[4]
+        case .visitDuration: Dash.series[6]
         }
     }
 
@@ -65,8 +79,17 @@ final class SiteReport {
     var query: ReportQuery {
         didSet { if query != oldValue { Task { await load() } } }
     }
-    /// The number the chart shows.
-    var metric: ReportMetric = .visitors
+    /// The numbers the chart shows, in the cards' order. Tapping a card adds or removes it, as on the dashboard;
+    /// the last one stays.
+    private(set) var charted: [ReportMetric] = [.visitors]
+
+    func toggle(_ metric: ReportMetric) {
+        if charted.contains(metric) {
+            if charted.count > 1 { charted.removeAll { $0 == metric } }
+        } else {
+            charted = ReportMetric.allCases.filter { charted.contains($0) || $0 == metric }
+        }
+    }
 
     private(set) var stats: StatsResponse?
     private(set) var series: SeriesResponse?
@@ -97,6 +120,13 @@ final class SiteReport {
         self.client = client
         self.query = query
         self.canEdit = canEdit
+        #if DEBUG
+        // `-Chart visitors,bounceRate` charts those numbers from the start, for the Simulator.
+        if let named = UserDefaults.standard.string(forKey: "Chart") {
+            let metrics = named.split(separator: ",").compactMap { ReportMetric(rawValue: String($0)) }
+            if !metrics.isEmpty { charted = ReportMetric.allCases.filter(metrics.contains) }
+        }
+        #endif
     }
 
     // MARK: Changes. Each reloads the screen once the install has it.

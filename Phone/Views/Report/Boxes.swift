@@ -382,49 +382,98 @@ enum DimensionText {
     static func filterable(_ dimension: String) -> Bool { dimension != "ai_agent" && dimension != "ai_page" }
 }
 
-/// The picked number over the range, against the comparison as a faint dashed line lined up by position.
+/// The charted numbers over the range, each against its comparison as a faint dashed line in its colour, lined up
+/// by position. One number draws on its own axis. Several are each scaled to their own peak, as on the dashboard,
+/// so their shapes can be compared without one axis pretending visitors and a bounce rate share a unit; touching
+/// the chart shows the real values.
 struct MetricChart: View {
     let report: SiteReport
+    /// The slot being read out, picked by tapping the chart or by pressing and dragging along it.
+    @State private var picked: Int? = {
+        #if DEBUG
+        // `-ChartPick 12` shows the readout at that slot, for the Simulator.
+        if let slot = UserDefaults.standard.object(forKey: "ChartPick") as? String { return Int(slot) }
+        #endif
+        return nil
+    }()
 
     private struct Point: Identifiable {
+        let metric: ReportMetric
+        let slot: Int
         let date: Date
-        let value: Double
+        /// The value as a share of the metric's own top, which is what is drawn.
+        let scaled: Double
         let before: Bool
-        var id: String { "\(before)-\(date.timeIntervalSince1970)" }
+        var id: String { "\(metric.rawValue)-\(before)-\(slot)" }
     }
 
+    /// Past this many, the lines lose their fills so the shapes stay readable, as on the dashboard.
+    private static let maxFilled = 3
+
     var body: some View {
-        let metric = report.metric
+        let metrics = report.charted
         VStack(alignment: .leading, spacing: 10) {
             if let series = report.series {
                 let now = Date()
-                let points = series.points.filter { $0.start <= now }.compactMap { p in metric.value(p).map { Point(date: p.start, value: $0, before: false) } }
-                let previous = (series.previous ?? []).enumerated().compactMap { index, p -> Point? in
-                    guard index < series.points.count, let value = metric.value(p) else { return nil }
-                    return Point(date: series.points[index].start, value: value, before: true)
+                let current = series.points.filter { $0.start <= now }
+                let previous = Array((series.previous ?? []).prefix(series.points.count))
+                let tops = Dictionary(uniqueKeysWithValues: metrics.map { metric in
+                    (metric, Self.niceMax((current + previous).compactMap { metric.value($0) }.max() ?? 0))
+                })
+                let points = metrics.flatMap { metric in
+                    current.enumerated().compactMap { slot, p in
+                        metric.value(p).map { Point(metric: metric, slot: slot, date: p.start, scaled: $0 / tops[metric, default: 1], before: false) }
+                    }
                 }
+                let before = metrics.flatMap { metric in
+                    previous.enumerated().compactMap { slot, p in
+                        metric.value(p).map { Point(metric: metric, slot: slot, date: series.points[slot].start, scaled: $0 / tops[metric, default: 1], before: true) }
+                    }
+                }
+                let single = metrics.count == 1 ? metrics.first : nil
                 Chart {
-                    ForEach(previous) { point in
-                        LineMark(x: .value("Time", point.date), y: .value(metric.title, point.value), series: .value("Series", "Before"))
-                            .foregroundStyle(Dash.faint.opacity(0.7))
-                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                    ForEach(before) { point in
+                        LineMark(x: .value("Time", point.date), y: .value("Share of top", point.scaled), series: .value("Series", "\(point.metric.rawValue) before"))
+                            .foregroundStyle(point.metric.color.opacity(0.55))
+                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
                             .interpolationMethod(.monotone)
                     }
                     ForEach(points) { point in
-                        AreaMark(x: .value("Time", point.date), y: .value(metric.title, point.value), series: .value("Series", "Now"))
-                            .foregroundStyle(LinearGradient(colors: [Dash.s1.opacity(0.25), Dash.s1.opacity(0)], startPoint: .top, endPoint: .bottom))
-                            .interpolationMethod(.monotone)
-                        LineMark(x: .value("Time", point.date), y: .value(metric.title, point.value), series: .value("Series", "Now"))
-                            .foregroundStyle(Dash.s1)
+                        if metrics.count <= Self.maxFilled {
+                            AreaMark(x: .value("Time", point.date), y: .value("Share of top", point.scaled),
+                                     series: .value("Series", point.metric.rawValue), stacking: .unstacked)
+                                .foregroundStyle(LinearGradient(colors: [point.metric.color.opacity(metrics.count == 1 ? 0.25 : 0.16), point.metric.color.opacity(0)],
+                                                                startPoint: .top, endPoint: .bottom))
+                                .interpolationMethod(.monotone)
+                        }
+                        LineMark(x: .value("Time", point.date), y: .value("Share of top", point.scaled), series: .value("Series", point.metric.rawValue))
+                            .foregroundStyle(point.metric.color)
                             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
                             .interpolationMethod(.monotone)
                     }
+                    if let picked, picked < current.count {
+                        RuleMark(x: .value("Time", current[picked].start))
+                            .foregroundStyle(Dash.faint.opacity(0.5))
+                            .lineStyle(StrokeStyle(lineWidth: 1))
+                            .annotation(position: .top, spacing: 6, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                                ChartTip(date: current[picked].start, oneDay: report.query.isOneDay, metrics: metrics,
+                                         now: current[picked], then: picked < previous.count ? previous[picked] : nil)
+                            }
+                        ForEach(points.filter { $0.slot == picked }) { point in
+                            PointMark(x: .value("Time", point.date), y: .value("Share of top", point.scaled))
+                                .foregroundStyle(point.metric.color)
+                                .symbolSize(50)
+                        }
+                    }
                 }
                 .chartXScale(domain: (series.points.first?.start ?? now)...(series.points.last?.start ?? now))
+                .chartYScale(domain: 0...1)
                 .chartYAxis {
-                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                    AxisMarks(position: .leading, values: [0, 0.5, 1]) { value in
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(Dash.line)
-                        AxisValueLabel { if let number = value.as(Double.self) { Text(metric.text(number)).foregroundStyle(Dash.faint) } }
+                        if let single, let share = value.as(Double.self) {
+                            AxisValueLabel { Text(single.text(share * tops[single, default: 1])).foregroundStyle(Dash.faint) }
+                        }
                     }
                 }
                 .chartXAxis {
@@ -432,11 +481,102 @@ struct MetricChart: View {
                         AxisValueLabel().foregroundStyle(Dash.faint)
                     }
                 }
+                .chartOverlay { proxy in
+                    GeometryReader { geometry in
+                        Rectangle()
+                            .fill(.clear)
+                            .contentShape(Rectangle())
+                            // A tap reads out the nearest slot (or puts the readout away); pressing and then dragging
+                            // moves it along, without taking the page's scrolling away.
+                            .onTapGesture { location in
+                                let slot = Self.slot(at: location, proxy: proxy, geometry: geometry, points: current)
+                                picked = slot == picked ? nil : slot
+                            }
+                            .gesture(
+                                LongPressGesture(minimumDuration: 0.2)
+                                    .sequenced(before: DragGesture(minimumDistance: 0))
+                                    .onChanged { value in
+                                        if case .second(true, let drag?) = value {
+                                            picked = Self.slot(at: drag.location, proxy: proxy, geometry: geometry, points: current)
+                                        }
+                                    }
+                            )
+                    }
+                }
                 .frame(height: 190)
-                .accessibilityLabel("\(metric.title) over \(report.query.title)")
+                .animation(.snappy, value: metrics)
+                .accessibilityLabel("\(ListFormatter.localizedString(byJoining: metrics.map(\.title))) over \(report.query.title)")
+                if metrics.count > 1 {
+                    HStack(spacing: 12) {
+                        ForEach(metrics) { metric in
+                            HStack(spacing: 5) {
+                                RoundedRectangle(cornerRadius: 2).fill(metric.color).frame(width: 9, height: 9)
+                                Text(metric.title).foregroundStyle(Dash.muted)
+                            }
+                        }
+                    }
+                    .font(.footnote)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityHidden(true)
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 190)
             }
         }
+        .onChange(of: report.query) { picked = nil }
+    }
+
+    /// The nearest slot to a point on the chart.
+    private static func slot(at location: CGPoint, proxy: ChartProxy, geometry: GeometryProxy, points: [SeriesPoint]) -> Int? {
+        guard !points.isEmpty, let frame = proxy.plotFrame.map({ geometry[$0] }),
+              let date: Date = proxy.value(atX: location.x - frame.minX) else { return nil }
+        return points.indices.min { abs(points[$0].start.timeIntervalSince(date)) < abs(points[$1].start.timeIntervalSince(date)) }
+    }
+
+    /// A round top for a metric's own scale, as the dashboard's axis has.
+    static func niceMax(_ value: Double) -> Double {
+        guard value > 0 else { return 1 }
+        let power = pow(10, floor(log10(value)))
+        for step in [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] where step * power >= value { return step * power }
+        return 10 * power
+    }
+}
+
+/// The readout over the chart: when, and each charted number then, with the comparison's beside it.
+private struct ChartTip: View {
+    let date: Date
+    let oneDay: Bool
+    let metrics: [ReportMetric]
+    let now: SeriesPoint
+    let then: SeriesPoint?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(oneDay ? date.formatted(date: .omitted, time: .shortened) : date.formatted(.dateTime.month(.abbreviated).day()))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Dash.muted)
+            ForEach(metrics) { metric in
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2).fill(metric.color).frame(width: 8, height: 8)
+                    Text(metric.title).foregroundStyle(Dash.muted)
+                    Spacer(minLength: 8)
+                    Text(metric.value(now).map(metric.text) ?? "-").fontWeight(.semibold).foregroundStyle(Dash.ink)
+                    if let before = then.flatMap({ metric.value($0) }) {
+                        Text(metric.text(before)).foregroundStyle(Dash.faint)
+                    }
+                }
+                .monospacedDigit()
+            }
+        }
+        .font(.caption)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(minWidth: 150)
+        .fixedSize()
+        .background(RoundedRectangle(cornerRadius: Dash.radiusSmall, style: .continuous).fill(Dash.card))
+        .overlay(RoundedRectangle(cornerRadius: Dash.radiusSmall, style: .continuous).strokeBorder(Dash.line))
+        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+        .accessibilityElement(children: .combine)
     }
 }

@@ -54,6 +54,7 @@ private struct SiteReportView: View {
                     Card {
                         MetricChart(report: report)
                     }
+                    .id("chart")
                     LiveBox(report: report, openLive: { showingLive = true }).id("live")
                     BreakdownBox(report: report, title: "Pages", tabs: [.init("Top", "page"), .init("Entry", "entry"), .init("Exit", "exit")], journeys: true).id("pages")
                     BreakdownBox(report: report, title: "Sources", tabs: [.init("Channels", "channel"), .init("Sources", "source"), .init("Referrers", "referrer")]).id("sources")
@@ -476,8 +477,8 @@ private struct FilterSheet: View {
     }
 }
 
-/// The six numbers, two to a row as on the dashboard, each with its sparkline. The one tapped is the one the
-/// chart shows.
+/// The six numbers, two to a row as on the dashboard, each with its sparkline. Tapping one adds it to the chart
+/// in its own colour, or takes it off.
 private struct MetricCards: View {
     @Bindable var report: SiteReport
 
@@ -493,17 +494,18 @@ private struct MetricCards: View {
         let now = report.stats.map { metric.value($0.stats) }
         let before = report.query.compare == "off" ? nil : report.stats?.previous.map { metric.value($0) }
         let change = now.flatMap { value in before.flatMap { $0 > 0 ? (value - $0) / $0 : nil } }
-        let selected = report.metric == metric
+        let selected = report.charted.contains(metric)
+        let color = metric.color
         let points = (report.series?.points ?? []).filter { $0.start <= .now }.compactMap { metric.value($0) }
         let shape = RoundedRectangle(cornerRadius: Dash.radius, style: .continuous)
         return Button {
-            report.metric = metric
+            withAnimation(.snappy) { report.toggle(metric) }
         } label: {
             // As the dashboard's .metric: label, value, and change, the sparkline along the bottom edge, and, when
             // picked, a strip inset to where the corners begin, with only its lower corners rounded.
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 2).fill(selected ? Dash.s1 : Dash.line).frame(width: 9, height: 9)
+                    RoundedRectangle(cornerRadius: 2).fill(selected ? color : Dash.line).frame(width: 9, height: 9)
                     Text(metric.title)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(Dash.muted)
@@ -527,26 +529,27 @@ private struct MetricCards: View {
             .padding(.bottom, 34)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(alignment: .bottom) {
-                CardSparkline(values: points, selected: selected)
+                CardSparkline(values: points, selected: selected, color: color)
                     .frame(height: 26)
             }
-            .background(selected ? Dash.s1.opacity(0.04) : .clear)
+            .background(selected ? color.opacity(0.04) : .clear)
             .background(Dash.card)
             .overlay(alignment: .top) {
                 if selected {
                     UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3)
-                        .fill(Dash.s1)
+                        .fill(color)
                         .frame(height: 3)
                         .padding(.horizontal, 14)
                 }
             }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(selected ? Dash.s1.opacity(0.45) : Dash.line))
+            .overlay(shape.strokeBorder(selected ? color.opacity(0.45) : Dash.line))
             .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(metric.title), \(now.map(metric.text) ?? "loading")")
+        .accessibilityHint(selected ? "Takes it off the chart" : "Adds it to the chart")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
@@ -556,9 +559,10 @@ private struct MetricCards: View {
 private struct CardSparkline: View {
     let values: [Double]
     let selected: Bool
+    let color: Color
 
     var body: some View {
-        let color = selected ? Dash.s1 : Dash.faint
+        let color = selected ? color : Dash.faint
         Chart(Array(values.enumerated()), id: \.offset) { index, value in
             AreaMark(x: .value("Slot", index), y: .value("Value", value))
                 .foregroundStyle(color.opacity(selected ? 0.1 : 0.06))
