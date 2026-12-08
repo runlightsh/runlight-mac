@@ -126,6 +126,13 @@ final class SiteReport {
             let metrics = named.split(separator: ",").compactMap { ReportMetric(rawValue: String($0)) }
             if !metrics.isEmpty { charted = ReportMetric.allCases.filter(metrics.contains) }
         }
+        // `-Filters "page:is:/pricing;country:is:US"` starts with those filters, for the Simulator.
+        if let named = UserDefaults.standard.string(forKey: "Filters") {
+            self.query.filters = named.split(separator: ";").compactMap { item in
+                let parts = item.split(separator: ":", maxSplits: 2).map(String.init)
+                return parts.count == 3 ? ReportFilter(dimension: parts[0], op: parts[1], value: parts[2]) : nil
+            }
+        }
         #endif
     }
 
@@ -261,6 +268,10 @@ final class SiteReport {
 
     func removeFilter(_ filter: ReportFilter) {
         query.filters.removeAll { $0 == filter }
+    }
+
+    func clearFilters() {
+        query.filters.removeAll()
     }
 
     private nonisolated static func attempt<T: Sendable>(_ work: @Sendable () async throws -> T) async -> Result<T, RunlightError> {

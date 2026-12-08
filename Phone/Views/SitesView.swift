@@ -48,7 +48,7 @@ struct SitesView: View {
         }
         .navigationTitle("Sites")
         .navigationDestination(for: SiteKey.self) { key in
-            SiteScreen(key: key)
+            SiteScreen(key: key, model: model)
         }
         .refreshable {
             await model.checkAll()

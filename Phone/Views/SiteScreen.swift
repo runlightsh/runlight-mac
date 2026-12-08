@@ -8,6 +8,17 @@ struct SiteScreen: View {
 
     @Environment(PhoneModel.self) private var model
     @State private var report: SiteReport?
+    @State private var loaded = false
+
+    /// The report is made here rather than once the screen appears, so the push slides the real screen in instead
+    /// of a spinner that is swapped for it a frame later.
+    init(key: SiteKey, model: PhoneModel) {
+        self.key = key
+        _report = State(initialValue: model.client(for: key.connection).map { client in
+            SiteReport(key: key, client: client, query: ReportQuery(span: .period(model.period.rawValue), compare: "off"),
+                       canEdit: model.canEdit(key.connection))
+        })
+    }
 
     var body: some View {
         Group {
@@ -15,7 +26,7 @@ struct SiteScreen: View {
                 if let report {
                     SiteReportView(site: site, report: report)
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ContentUnavailableView("This site's install is no longer connected", systemImage: "questionmark.circle")
                 }
             } else {
                 ContentUnavailableView("This site is no longer on its install", systemImage: "questionmark.circle")
@@ -23,10 +34,10 @@ struct SiteScreen: View {
         }
         .background(Dash.page)
         .task {
-            guard report == nil, let client = model.client(for: key.connection) else { return }
-            let made = SiteReport(key: key, client: client, query: ReportQuery(span: .period(model.period.rawValue)), canEdit: model.canEdit(key.connection))
-            report = made
-            await made.load()
+            // Once: coming back from a screen pushed on top of this one keeps what is already here.
+            guard !loaded, let report else { return }
+            loaded = true
+            await report.load()
         }
     }
 }
@@ -147,10 +158,14 @@ struct LivePill: View {
                 .fill(lit ? Palette.lamp : Dash.faint)
                 .frame(width: 8, height: 8)
                 .overlay(Circle().strokeBorder(Dash.card, lineWidth: 1.5))
-            Text(count.map { "\($0.formatted(.number)) here now" } ?? "Checking who's here")
+            // While it checks, a placeholder in the shape of "0 here now" holds the pill's size, so only the number
+            // changes when the count comes, instead of the words morphing and the pill changing width.
+            Text("\((count ?? 0).formatted(.number)) here now")
                 .font(.footnote.weight(.medium))
                 .monospacedDigit()
                 .contentTransition(.numericText())
+                .redacted(reason: count == nil ? .placeholder : [])
+                .accessibilityLabel(count == nil ? "Checking who's here" : "\(count ?? 0) here now")
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Dash.faint)
         }
         .foregroundStyle(lit ? Palette.up : Dash.muted)
@@ -224,6 +239,13 @@ private struct ReportControls: View {
                         .buttonStyle(.dash)
                         .accessibilityLabel("Remove the filter \(DimensionText.title(filter.dimension)) \(filter.value)")
                     }
+                    Button {
+                        withAnimation(.snappy) { report.clearFilters() }
+                    } label: {
+                        Label("Reset", systemImage: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(.dash)
+                    .accessibilityLabel("Remove every filter")
                 }
             }
         }
@@ -275,12 +297,15 @@ private struct Headline: View {
     let report: SiteReport
 
     var body: some View {
-        if let visitors = report.stats?.stats.visitors {
-            (Text("\(visitors.formatted(.number)) \(visitors == 1 ? "person" : "people")").fontWeight(.bold).foregroundColor(Dash.ink)
-                + Text(" visited \(report.query.rangePhrase).").foregroundColor(Dash.muted))
-                .font(.title3)
-                .padding(.top, 4)
-        }
+        // Until the numbers come, a placeholder holds the line's place, so the cards below don't jump down when
+        // it arrives.
+        let visitors = report.stats?.stats.visitors
+        (Text("\((visitors ?? 0).formatted(.number)) \(visitors == 1 ? "person" : "people")").fontWeight(.bold).foregroundColor(Dash.ink)
+            + Text(" visited \(report.query.rangePhrase).").foregroundColor(Dash.muted))
+            .font(.title3)
+            .padding(.top, 4)
+            .redacted(reason: visitors == nil ? .placeholder : [])
+            .accessibilityHidden(visitors == nil)
     }
 }
 
