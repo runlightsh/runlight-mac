@@ -271,6 +271,7 @@ struct GoalDetail: Codable, Sendable {
     }
 
     let goal: Goal
+    var range: ReportRange?
     let totals: Totals
     let series: [Point]
     var channels: [Row]?
@@ -278,9 +279,71 @@ struct GoalDetail: Codable, Sendable {
     var pages: [Row]?
 }
 
+/// `GET /api/goals/:id/conversions`: a goal's newest conversions, each to the hour it happened in, with where its
+/// visit came from. An install older than this answers 404, and the app leaves the list out.
+struct ConversionsResponse: Codable, Sendable {
+    struct Conversion: Codable, Sendable {
+        let session: String
+        let hour: Date
+        let path: String
+        var value: Double?
+        var source: String?
+        var channel: String?
+        var country: String?
+        var device: String?
+    }
+
+    var range: ReportRange?
+    let limit: Int
+    let conversions: [Conversion]
+}
+
+/// `GET /api/goals/:id/conversions/:visit`: the way to one conversion. The visits are the same person's that day,
+/// oldest first, the last ending at the conversion; times are milliseconds since the first visit began.
+struct ConversionPath: Codable, Sendable {
+    struct Step: Codable, Sendable {
+        /// "page" or "event".
+        let kind: String
+        let value: String
+        let after: Double
+        var conversion: Bool?
+        var amount: Double?
+    }
+
+    struct Visit: Codable, Sendable {
+        let session: String
+        let after: Double
+        var source: String?
+        var channel: String?
+        var referrerHost: String?
+        var utmCampaign: String?
+        var country: String?
+        var device: String?
+        var browser: String?
+        /// Steps left out of the middle of a long visit, and how many come before the gap.
+        var skipped: Int?
+        var skippedAt: Int?
+        let steps: [Step]
+    }
+
+    /// The site's local day the visitor id was made for, YYYY-MM-DD: the path reaches back no further.
+    let day: String
+    let hour: Date
+    let limit: Int
+    let visits: [Visit]
+}
+
 extension RunlightClient {
     func goalDetail(site: String, id: String, query: ReportQuery) async throws(RunlightError) -> GoalDetail {
         try await report("/api/goals/\(Self.escape(id))", site: site, query: query)
+    }
+
+    func conversions(site: String, goal: String, query: ReportQuery) async throws(RunlightError) -> ConversionsResponse {
+        try await report("/api/goals/\(Self.escape(goal))/conversions", site: site, query: query)
+    }
+
+    func conversionPath(site: String, goal: String, visit: String, query: ReportQuery) async throws(RunlightError) -> ConversionPath {
+        try await report("/api/goals/\(Self.escape(goal))/conversions/\(Self.escape(visit))", site: site, query: query)
     }
 
     func linkDetail(site: String, id: String, query: ReportQuery) async throws(RunlightError) -> LinkDetail {

@@ -17,12 +17,7 @@ struct GoalDetailSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let detail {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                            tile("Conversions", NumberText.compact(detail.totals.conversions))
-                            tile("Conversion rate", NumberText.share(detail.totals.rate))
-                            tile("Visitors", NumberText.compact(detail.totals.visitors))
-                            if let revenue = detail.totals.revenue, revenue > 0 { tile("Revenue", Money.text(revenue, currency: goal.currency)) }
-                        }
+                        tiles(detail)
                         Card(title: "Conversions") {
                             Chart(detail.series, id: \.start) { point in
                                 BarMark(x: .value("Day", point.start, unit: report.query.isOneDay ? .hour : .day), y: .value("Conversions", point.conversions))
@@ -44,6 +39,7 @@ struct GoalDetailSheet: View {
                                             value: row.conversions, aside: row.revenue.flatMap { $0 > 0 ? Money.text($0, currency: goal.currency) : nil })
                             }, empty: "No conversions in this range", columns: (tab == "pages" ? "Page" : tab == "sources" ? "Source" : "Channel", nil, "Conversions"))
                         }
+                        LatestConversionsCard(report: report, goal: goal)
                     } else if let failure {
                         ErrorText(failure.message)
                     } else {
@@ -66,15 +62,34 @@ struct GoalDetailSheet: View {
         }
     }
 
-    private func tile(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.footnote).foregroundStyle(Dash.muted)
-            Text(value).font(.title2.weight(.bold)).foregroundStyle(Dash.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+    /// The totals, each with a line that puts it in proportion, as the dashboard's goal panel shows them.
+    private func tiles(_ detail: GoalDetail) -> some View {
+        let totals = detail.totals
+        let days = detail.range.map(Self.days) ?? 1
+        let daily = Double(totals.conversions) / Double(max(1, days))
+        let everyone = totals.rate > 0 ? Int((Double(totals.visitors) / totals.rate).rounded()) : 0
+        let oneIn = totals.rate > 0 ? Int((1 / totals.rate).rounded()) : 0
+        let revenue = totals.revenue ?? 0
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            StatTile(title: "Conversions", value: NumberText.compact(totals.conversions),
+                     foot: days > 1 && totals.conversions > 0 ? "\(daily < 10 ? daily.formatted(.number.precision(.fractionLength(1))) : Int(daily.rounded()).formatted(.number)) a day" : nil,
+                     marker: Dash.s1)
+            StatTile(title: "People who converted", value: NumberText.compact(totals.visitors),
+                     foot: everyone > 0 ? "of \(everyone.formatted(.number)) \(everyone == 1 ? "visitor" : "visitors")" : nil)
+            StatTile(title: "Rate", value: NumberText.share(totals.rate),
+                     foot: oneIn >= 2 ? "1 in \(oneIn.formatted(.number)) visitors" : nil)
+            if (goal.valueMode ?? "none") != "none" {
+                StatTile(title: "Revenue", value: Money.text(revenue, currency: goal.currency),
+                         foot: totals.conversions > 0 ? "\(Money.text(revenue / Double(totals.conversions), currency: goal.currency)) a conversion" : nil)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: Dash.radius, style: .continuous).fill(Dash.card))
-        .overlay(RoundedRectangle(cornerRadius: Dash.radius, style: .continuous).strokeBorder(Dash.line))
+    }
+
+    /// The days a range covers, both ends counted.
+    private static func days(_ range: ReportRange) -> Int {
+        let day = Date.ISO8601FormatStyle().year().month().day()
+        guard let from = try? Date(range.from, strategy: day), let to = try? Date(range.to, strategy: day) else { return 1 }
+        return Int((to.timeIntervalSince(from) / 86_400).rounded()) + 1
     }
 
     private func load() async {
