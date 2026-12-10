@@ -94,6 +94,9 @@ fi
 step "Writing the update feed"
 "$SPARKLE_BIN/generate_appcast" --account runlight-mac --download-url-prefix "$DOWNLOADS" \
   --link "https://runlight.sh/mac/" -o "$OUT/appcast.xml" "$ARCHIVES"
+# generate_appcast gives every entry this release's download address, but each earlier DMG lives on its own
+# release: point Runlight-x.y.z.dmg back at vx.y.z. The deltas, which only the new entry lists, stay here.
+sed -i '' -E 's#/download/v[0-9.]+/Runlight-([0-9]+\.[0-9]+\.[0-9]+)\.dmg#/download/v\1/Runlight-\1.dmg#g' "$OUT/appcast.xml"
 
 if $DRY_RUN; then
   step "Dry run done"
