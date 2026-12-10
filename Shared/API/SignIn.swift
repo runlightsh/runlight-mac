@@ -120,8 +120,10 @@ enum SignIn {
         // The session and what it presents on are held until it answers, then let go.
         let holder = Holder(anchor: anchor)
         let result: Result<URL, ConnectError> = await withCheckedContinuation { continuation in
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { answer, error in
-                holder.session = nil
+            // @Sendable keeps this off the main actor: with another default browser the answer comes
+            // back on an XPC queue, where a main-actor closure traps under Swift 6.
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { @Sendable answer, error in
+                DispatchQueue.main.async { holder.session = nil }
                 if let answer {
                     continuation.resume(returning: .success(answer))
                 } else if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
