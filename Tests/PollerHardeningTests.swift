@@ -133,4 +133,22 @@ struct PollerHardeningTests {
         #expect(due.timeIntervalSince(model.now()) < 5)
         #expect(poller.interval(for: .stats(key, .today)) == 120)
     }
+
+    /// Test in Settings goes failing, checking, then OK: the connection's jobs drop their back-off there and then.
+    @Test func aConnectionThatPassesItsTestAgainCatchesUpAtOnce() async throws {
+        let (harness, model, poller, key) = try await running()
+        poller.intervals = Poller.Intervals()
+        poller.reconcile()
+        harness.server.on("GET", "/api") { _ in .init(status: 502, body: Data("Bad gateway".utf8), contentType: "text/html") }
+        await model.test(key.connection)
+        #expect(model.connections.first?.status != .ok)
+        for _ in 0..<4 { poller.noteResult(.stats(key, .today), worked: false) }
+        #expect(poller.interval(for: .stats(key, .today)) == 480)
+
+        harness.server.on("GET", "/api", fixture: "api")
+        await model.test(key.connection)
+        #expect(model.connections.first?.status == .ok)
+        #expect(poller.failureCounts[.stats(key, .today)] == nil)
+        #expect(poller.interval(for: .stats(key, .today)) == 120)
+    }
 }

@@ -129,13 +129,20 @@ private struct PlausibleImport: View {
     @State private var importID: String?
     @State private var days = (added: 0, skipped: 0)
     @State private var change = Change()
+    /// True while the chosen ZIP is being read.
+    @State private var reading = false
 
     var body: some View {
         Form {
             Section {
                 Text("In Plausible, open Site Settings, Imports & Exports, and export your data. Save the ZIP it emails you to Files, then choose it here.")
                     .font(.subheadline)
-                Button { choosing = true } label: { Label(read == nil ? "Choose the ZIP File" : "Choose Another File", systemImage: "doc.zipper") }
+                if reading {
+                    ProgressView { Text("Reading the file") }
+                } else {
+                    Button { choosing = true } label: { Label(read == nil ? "Choose the ZIP File" : "Choose Another File", systemImage: "doc.zipper") }
+                        .disabled(change.running)
+                }
             } footer: {
                 Text("The file is read on this phone. Cities and custom properties stay behind, since Runlight keeps them differently.")
             }
@@ -164,25 +171,36 @@ private struct PlausibleImport: View {
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.zip]) { result in
             guard case .success(let url) = result else { return }
-            open(url)
+            Task { await open(url) }
         }
     }
 
-    private func open(_ url: URL) {
+    /// Reads the export off the main thread, since a big one takes a while and a lot of memory.
+    private func open(_ url: URL) async {
         change.failure = nil
         importID = nil
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let files = try Unzip.textFiles(Data(contentsOf: url))
-            let hostnames = model.site(report.key)?.hostnames ?? []
-            guard let sources = SourceTable.bundled else { return }
-            read = PlausibleExport.read(files, hostnames: hostnames, sources: sources)
+        let hostnames = model.site(report.key)?.hostnames ?? []
+        guard let sources = SourceTable.bundled else { return }
+        reading = true
+        defer { reading = false }
+        do throws(RunlightError) {
+            let found = try await ImportFile.read(url) { data throws(RunlightError) in
+                let files: [String: String]
+                do {
+                    files = try Unzip.textFiles(data)
+                } catch Unzip.Failure.tooBig {
+                    throw ImportFile.tooBig
+                } catch {
+                    throw .local("That file isn't a ZIP Runlight can read.")
+                }
+                return PlausibleExport.read(files, hostnames: hostnames, sources: sources)
+            }
+            read = found
             fileName = url.lastPathComponent
-            if read?.tables.isEmpty == true { change.failure = .local("That ZIP has no Plausible export in it. Plausible names its files imported_visitors and so on.") }
+            if found.tables.isEmpty { change.failure = .local("That ZIP has no Plausible export in it. Plausible names its files imported_visitors and so on.") }
         } catch {
             read = nil
-            change.failure = .local("That file isn't a ZIP Runlight can read.")
+            change.failure = error
         }
     }
 
@@ -278,6 +296,8 @@ private struct UmamiVisitsImport: View {
         await change.run { () throws(RunlightError) in
             repeat {
                 let step = try await report.client.importUmamiVisits(site: report.key.site, credentials: credentials, website: website, cursor: cursor)
+                // A step that hands back the cursor it was given would go round for ever.
+                if step.cursor != nil, step.cursor == cursor { throw ImportFile.stuck }
                 progress = step
                 totals.pageviews += step.pageviews
                 totals.visits += step.visits
@@ -303,7 +323,12 @@ private struct CSVVisitsImport: View {
     var body: some View {
         Form {
             Section {
-                Button { choosing = true } label: { Label(file == nil ? "Choose a CSV File" : "Choose Another File", systemImage: "tablecells") }
+                if change.running && file == nil {
+                    ProgressView { Text("Reading the file") }
+                } else {
+                    Button { choosing = true } label: { Label(file == nil ? "Choose a CSV File" : "Choose Another File", systemImage: "tablecells") }
+                        .disabled(change.running)
+                }
             } footer: {
                 Text("Use the CSV from Umami's data export, or a file with a row for each pageview in Runlight's visit format. Importing the same file again is safe, since rows already brought in are replaced.")
             }
@@ -332,18 +357,18 @@ private struct CSVVisitsImport: View {
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             guard case .success(let url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             finished = false
             change.failure = nil
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { change.failure = .local("That file couldn't be read."); return }
-            let rows = CSV.rows(text)
-            guard let format = CSVVisits.format(Array(rows.first?.keys ?? [:].keys)) else {
-                file = nil
-                change.failure = .local("That file isn't an Umami export or in Runlight's visit format.")
-                return
+            file = nil
+            Task {
+                await change.run { () throws(RunlightError) in
+                    let rows = try await ImportFile.rows(url)
+                    guard let format = CSVVisits.format(Array(rows.first?.keys ?? [:].keys)) else {
+                        throw .local("That file isn't an Umami export or in Runlight's visit format.")
+                    }
+                    file = (url.lastPathComponent, format, rows)
+                }
             }
-            file = (url.lastPathComponent, format, rows)
         }
     }
 
@@ -469,14 +494,11 @@ private struct LinksImport: View {
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             guard case .success(let url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { change.failure = .local("That file couldn't be read."); return }
-            let rows = CSV.rows(text)
             Task {
                 finished = false
                 failed = []
                 await change.run { () throws(RunlightError) in
+                    let rows = try await ImportFile.rows(url)
                     let result = try await report.client.importLinks(site: report.key.site, rows: rows)
                     totals = (result.created, 0, 0)
                     failed = result.failed.map { "Row \($0.row): \($0.reason)" }
@@ -502,6 +524,8 @@ private struct LinksImport: View {
         await change.run { () throws(RunlightError) in
             repeat {
                 let next = try await report.client.importLinksStep(site: report.key.site, source: source, credentials: credentials, cursor: cursor, done: done)
+                // A step that hands back the cursor it was given would go round for ever.
+                if next.cursor != nil, next.cursor == cursor { throw ImportFile.stuck }
                 step = next
                 done = next.done
                 cursor = next.cursor

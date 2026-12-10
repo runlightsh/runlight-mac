@@ -22,6 +22,13 @@ struct DashboardPolicyTests {
         #expect(DashboardPolicy.route(URL(string: "mailto:hi@example.com")!, base: hub) == .elsewhere)
     }
 
+    /// A page could send the window to another app's link or a file without a click; those go nowhere.
+    @Test func otherKindsOfLinkAreRefused() {
+        #expect(DashboardPolicy.route(URL(string: "file:///Applications/Calculator.app")!, base: hub) == .refused)
+        #expect(DashboardPolicy.route(URL(string: "x-apple.systempreferences:com.apple.preference.security")!, base: hub) == .refused)
+        #expect(DashboardPolicy.route(URL(string: "facetime://hi@example.com")!, base: hub) == .refused)
+    }
+
     @Test @MainActor func dashboardLinksCanOpenOnSettings() {
         let url = AppModel.dashboardURL(base: URL(string: "https://analytics.joncp.dev")!, site: "thedailypreset.com", period: .today, open: "settings:general")
         #expect(url?.absoluteString == "https://analytics.joncp.dev/?site=thedailypreset.com&period=today&open=settings:general")

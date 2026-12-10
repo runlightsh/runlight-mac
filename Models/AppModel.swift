@@ -342,6 +342,7 @@ final class AppModel {
             connections[index].status = .tokenMissing
             return
         }
+        let before = connections[index].status
         connections[index].status = .checking
         let status: ConnectionStatus
         do {
@@ -364,6 +365,9 @@ final class AppModel {
         }
         persist()
         poller?.reconcile()
+        // It went failing, checking, then OK, which the status's own watch skips (a check passing is routine), so a
+        // connection that works again here catches up now rather than waiting out its back-off.
+        if status == .ok, before != .ok { poller?.retry(connection: id) }
     }
 
     /// Refreshes the site list only, for the six-hourly poll and after a 404 `unknown_site`.

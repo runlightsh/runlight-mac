@@ -180,6 +180,9 @@ struct RunlightClient: Sendable {
         parts.percentEncodedPath = base + request.path
         if !request.query.isEmpty || !request.repeated.isEmpty {
             parts.queryItems = request.query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } + request.repeated
+            // URLComponents leaves + alone in a query, and the install reads it as a space, so a filter on /c++ would
+            // look for "/c  ".
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
         var urlRequest = URLRequest(url: parts.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         urlRequest.httpMethod = request.method

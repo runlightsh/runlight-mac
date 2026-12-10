@@ -6,8 +6,10 @@ import WebKit
 enum DashboardRoute: Equatable {
     /// Stays in the window: the install's own pages, its sign-in, and the CMS login in front of it.
     case stay
-    /// Somewhere else on the web, or another app's link: the default browser or app.
+    /// Somewhere else on the web, or an email address: the default browser or mail app.
     case elsewhere
+    /// Any other kind of link, such as another app's or a file's, which a page could otherwise open without a click.
+    case refused
 }
 
 enum DashboardPolicy {
@@ -17,7 +19,8 @@ enum DashboardPolicy {
         switch scheme {
         case "about", "blob", "data": return .stay
         case "http", "https": return sameOrigin(url, base) ? .stay : .elsewhere
-        default: return .elsewhere
+        case "mailto": return .elsewhere
+        default: return .refused
         }
     }
 
@@ -46,6 +49,12 @@ final class DashboardWindows {
     func show(_ connection: Connection, at url: URL? = nil) {
         let controller = windows[connection.id] ?? {
             let made = DashboardWindowController(connection: connection, defaults: model.defaults)
+            // A closed window goes, page and all, so the dashboard stops asking the install for live numbers in the
+            // background; it opens again where it was left.
+            made.onClosed = { [weak self, weak made] in
+                guard let self, let made, self.windows[connection.id] === made else { return }
+                self.windows.removeValue(forKey: connection.id)
+            }
             windows[connection.id] = made
             return made
         }()
@@ -73,6 +82,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKN
     private var observations: [NSKeyValueObservation] = []
     private var backButton: NSButton?
     private var forwardButton: NSButton?
+    /// Told once the window has closed, so whoever keeps it can let it go.
+    var onClosed: () -> Void = {}
 
     private var lastPageKey: String { "dashboard.\(connection.id.uuidString).page" }
 
@@ -208,6 +219,24 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKN
 
     func windowWillClose(_ notification: Notification) {
         DockPresence.windowClosed()
+        // The page stops now; the window and its web view go once this call has returned.
+        webView.stopLoading()
+        savedTimer?.cancel()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.tearDown()
+            self.onClosed()
+        }
+    }
+
+    /// Unhooks the window and the page from this controller before it is let go, and frees the window's saved-frame
+    /// name (its frame is saved already) for the window that opens next.
+    private func tearDown() {
+        observations = []
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        window?.delegate = nil
+        window?.setFrameAutosaveName("")
     }
 
     // MARK: Actions (the toolbar and the View menu)
@@ -237,6 +266,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKN
             return .allow
         case .elsewhere:
             NSWorkspace.shared.open(url)
+            return .cancel
+        case .refused:
             return .cancel
         }
     }
@@ -273,10 +304,10 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKN
     /// The page asked for a new window, as a link with target=_blank does.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url {
-            if DashboardPolicy.route(url, base: connection.baseURL) == .stay {
-                webView.load(navigationAction.request)
-            } else {
-                NSWorkspace.shared.open(url)
+            switch DashboardPolicy.route(url, base: connection.baseURL) {
+            case .stay: webView.load(navigationAction.request)
+            case .elsewhere: NSWorkspace.shared.open(url)
+            case .refused: break
             }
         }
         return nil

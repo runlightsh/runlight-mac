@@ -76,6 +76,10 @@ struct LatestConversionsCard: View {
     let goal: Goal
     @State private var list: ConversionsResponse?
     @State private var gone = false
+    /// Why the list didn't load, when the install could have answered: offline, a timeout, a server error.
+    @State private var failure: RunlightError?
+    /// Counts Try Again taps, so each one asks again.
+    @State private var attempt = 0
     /// The conversion whose path is open, pushed inside the goal's sheet.
     @State private var opened: ConversionsResponse.Conversion?
 
@@ -89,7 +93,9 @@ struct LatestConversionsCard: View {
                         .font(.footnote)
                         .foregroundStyle(Dash.muted)
                         .padding(.top, -8)
-                    if let list {
+                    if list == nil, let failure {
+                        RowsFailed(failure: failure) { attempt += 1 }
+                    } else if let list {
                         if list.conversions.isEmpty {
                             Text("No conversions in this range").font(.subheadline).foregroundStyle(Dash.faint)
                         } else {
@@ -109,18 +115,38 @@ struct LatestConversionsCard: View {
                 ConversionPathView(report: report, goal: goal, conversion: opened, timeZone: timeZone)
             }
         }
-        .task(id: report.query) {
+        .task(id: Load(query: report.query, attempt: attempt)) {
+            failure = nil
             do throws(RunlightError) {
                 list = try await report.client.conversions(site: report.key.site, goal: goal.id, query: report.query)
+                gone = false
+                #if DEBUG
                 // A debug launch argument opens one path, for screenshots: -OpenConversion 0 for the newest.
                 let wanted = UserDefaults.standard.integer(forKey: "OpenConversion")
                 if UserDefaults.standard.object(forKey: "OpenConversion") != nil, let list, list.conversions.indices.contains(wanted) {
                     opened = list.conversions[wanted]
                 }
+                #endif
             } catch {
-                gone = true
+                // A load cut short by a newer query says nothing; the newer one is on its way.
+                if Task.isCancelled { return }
+                // Only an install that can't answer (older than conversion paths) or won't (a share link) leaves the
+                // card out; anything else says so and offers to ask again.
+                if error.status == 404 || error.status == 403 {
+                    gone = true
+                } else {
+                    // The list for an earlier query mustn't stand in for this one.
+                    list = nil
+                    failure = error
+                }
             }
         }
+    }
+
+    /// What the list is loaded for: the query, and each Try Again.
+    private struct Load: Equatable {
+        let query: ReportQuery
+        let attempt: Int
     }
 
     private var timeZone: TimeZone { list?.range?.timezone.flatMap(TimeZone.init(identifier:)) ?? .current }

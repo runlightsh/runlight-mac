@@ -80,14 +80,21 @@ struct WebURL: Equatable, Sendable {
     static func domainToASCII(_ host: String) -> String? {
         let decoded = percentDecoded(host).precomposedStringWithCanonicalMapping.lowercased()
         if decoded.unicodeScalars.contains(where: { $0.value < 0x21 || " #%/:<>?@[\\]^|".unicodeScalars.contains($0) }) { return nil }
-        let labels = decoded.replacingOccurrences(of: "\u{3002}", with: ".").split(separator: ".", omittingEmptySubsequences: false).map { label -> String in
-            label.unicodeScalars.allSatisfy(\.isASCII) ? String(label) : "xn--" + punycode(String(label))
+        var labels: [String] = []
+        for label in decoded.replacingOccurrences(of: "\u{3002}", with: ".").split(separator: ".", omittingEmptySubsequences: false) {
+            if label.unicodeScalars.allSatisfy(\.isASCII) {
+                labels.append(String(label))
+            } else {
+                guard let encoded = punycode(String(label)) else { return nil }
+                labels.append("xn--" + encoded)
+            }
         }
         return labels.joined(separator: ".")
     }
 
-    /// RFC 3492's encoder, for one label.
-    static func punycode(_ label: String) -> String {
+    /// RFC 3492's encoder, for one label. Nil for a label too long to encode, where the count would overflow, as
+    /// the RFC says to fail and a browser turns the address away.
+    static func punycode(_ label: String) -> String? {
         let input = label.unicodeScalars.map(\.value)
         let base: UInt32 = 36, tMin: UInt32 = 1, tMax: UInt32 = 26, skew: UInt32 = 38, damp: UInt32 = 700
         var n: UInt32 = 128, delta: UInt32 = 0, bias: UInt32 = 72
@@ -106,12 +113,21 @@ struct WebURL: Equatable, Sendable {
             }
             return k + (base - tMin + 1) * delta / (delta + skew)
         }
+        func adding(_ a: UInt32, _ b: UInt32) -> UInt32? {
+            let (sum, overflow) = a.addingReportingOverflow(b)
+            return overflow ? nil : sum
+        }
         while handled < UInt32(input.count) {
-            let m = input.filter { $0 >= n }.min()!
-            delta += (m - n) * (handled + 1)
+            guard let m = input.filter({ $0 >= n }).min() else { return nil }
+            let (step, overflow) = (m - n).multipliedReportingOverflow(by: handled + 1)
+            guard !overflow, let moved = adding(delta, step) else { return nil }
+            delta = moved
             n = m
             for c in input {
-                if c < n { delta += 1 }
+                if c < n {
+                    guard let counted = adding(delta, 1) else { return nil }
+                    delta = counted
+                }
                 if c == n {
                     var q = delta
                     var k = base
@@ -128,7 +144,8 @@ struct WebURL: Equatable, Sendable {
                     handled += 1
                 }
             }
-            delta += 1
+            guard let next = adding(delta, 1) else { return nil }
+            delta = next
             n += 1
         }
         return String(output)

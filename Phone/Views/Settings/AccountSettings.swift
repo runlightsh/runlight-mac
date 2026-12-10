@@ -85,7 +85,7 @@ private struct TwoFactorSection: View {
                 Text("Keep these recovery codes somewhere safe. Each one signs you in once if you lose your phone, and they won't be shown again.")
                     .font(.footnote)
                 Text(recovery.joined(separator: "\n")).font(.body.monospaced()).textSelection(.enabled)
-                Button { UIPasteboard.general.string = recovery.joined(separator: "\n") } label: { Label("Copy the Codes", systemImage: "doc.on.doc") }
+                Button { Clipboard.copySecret(recovery.joined(separator: "\n")) } label: { Label("Copy the Codes", systemImage: "doc.on.doc") }
                 Button("Done") { self.recovery = nil }
             } else if let started {
                 if let url = URL(string: started.uri) {

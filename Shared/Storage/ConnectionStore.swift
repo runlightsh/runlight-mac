@@ -26,6 +26,9 @@ struct ConnectionStore: Sendable {
     private var connectionsFile: URL { directory.appending(path: "connections.json") }
     private var cacheDirectory: URL { directory.appending(path: "Cache", directoryHint: .isDirectory) }
 
+    /// Whether connections were ever saved here, read or not.
+    var hasSavedConnections: Bool { FileManager.default.fileExists(atPath: connectionsFile.path) }
+
     func loadConnections() -> [Connection] {
         read([Connection].self, from: connectionsFile) ?? []
     }

@@ -20,6 +20,15 @@ struct ReportQueryTests {
         #expect(items.first { $0.name == "compare" }?.value == "year")
     }
 
+    /// The install reads a bare + as a space, as every form parser does.
+    @Test func aPlusInAFilterReachesTheInstallAsAPlus() throws {
+        let query = ReportQuery(span: .period("7d"), filters: [ReportFilter(dimension: "page", op: "contains", value: "/c++ & a=b")])
+        let request = RunlightClient.urlRequest(.init(method: "GET", path: "/api/stats", query: ["site": "a+b.com"], repeated: query.filterItems),
+                                                baseURL: URL(string: "https://x.test")!, token: nil)
+        let sent = try #require(request.url?.query(percentEncoded: true))
+        #expect(sent == "site=a%2Bb.com&filter=page:contains:/c%2B%2B%20%26%20a%3Db")
+    }
+
     @Test func datesReplaceThePeriod() {
         let query = ReportQuery(span: .dates(from: "2026-11-01", to: "2026-11-01"))
         #expect(query.parameters["period"] == nil)

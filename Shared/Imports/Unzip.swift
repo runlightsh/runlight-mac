@@ -4,9 +4,11 @@ import Foundation
 /// Reads the text files in a ZIP, as an export from another analytics service comes: entries stored as they are or
 /// deflated (the two ways ZIP tools write), as the dashboard's unzip.ts reads them. Folders and other kinds are left out.
 enum Unzip {
-    enum Failure: Error { case notZip, damaged }
+    enum Failure: Error { case notZip, damaged, tooBig }
 
-    static func textFiles(_ data: Data) throws -> [String: String] {
+    /// `limit` caps the files' total size once unpacked, so a small ZIP that unpacks to gigabytes is turned away
+    /// before it is unpacked rather than after the phone runs out of memory.
+    static func textFiles(_ data: Data, limit: Int = ImportFile.limit) throws -> [String: String] {
         let bytes = [UInt8](data)
         func u16(_ at: Int) -> Int { Int(bytes[at]) | Int(bytes[at + 1]) << 8 }
         func u32(_ at: Int) -> Int { u16(at) | u16(at + 2) << 16 }
@@ -22,6 +24,7 @@ enum Unzip {
         let count = u16(end + 10)
         var entry = u32(end + 16)
         var files: [String: String] = [:]
+        var total = 0
         for _ in 0..<count {
             guard entry + 46 <= bytes.count, u32(entry) == 0x0201_4B50, entry + 46 + u16(entry + 28) <= bytes.count else { throw Failure.damaged }
             let method = u16(entry + 10)
@@ -38,6 +41,8 @@ enum Unzip {
             guard local + 30 <= bytes.count else { throw Failure.damaged }
             let start = local + 30 + u16(local + 26) + u16(local + 28)
             guard start + size <= bytes.count else { throw Failure.damaged }
+            total += method == 0 ? size : plainSize
+            guard total <= limit else { throw Failure.tooBig }
             let stored = Data(bytes[start..<(start + size)])
             let plain = method == 0 ? stored : try inflate(stored, size: plainSize)
             files[String(name.split(separator: "/").last ?? "")] = String(decoding: plain, as: UTF8.self)
@@ -72,11 +77,25 @@ enum CSV {
         var row: [String] = []
         var field = ""
         var quoted = false
-        var characters = Array(text.unicodeScalars)[...]
-        while let c = characters.popFirst() {
+        // The scalars one at a time, with one put back after a look ahead, rather than an array of them all, which
+        // takes four bytes for every character of a file that may be large.
+        var scalars = text.unicodeScalars.makeIterator()
+        var held: Unicode.Scalar?
+        func next() -> Unicode.Scalar? {
+            if let scalar = held { held = nil; return scalar }
+            return scalars.next()
+        }
+        /// Takes the next scalar if it is `expected`.
+        func take(_ expected: Unicode.Scalar) -> Bool {
+            guard let scalar = next() else { return false }
+            if scalar == expected { return true }
+            held = scalar
+            return false
+        }
+        while let c = next() {
             if quoted {
                 if c == "\"" {
-                    if characters.first == "\"" { field.unicodeScalars.append("\""); characters.removeFirst() } else { quoted = false }
+                    if take("\"") { field.unicodeScalars.append("\"") } else { quoted = false }
                 } else {
                     field.unicodeScalars.append(c)
                 }
@@ -86,7 +105,7 @@ enum CSV {
                 row.append(field)
                 field = ""
             } else if c == "\n" || c == "\r" {
-                if c == "\r", characters.first == "\n" { characters.removeFirst() }
+                if c == "\r" { _ = take("\n") }
                 row.append(field)
                 field = ""
                 if row.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) { rows.append(row) }

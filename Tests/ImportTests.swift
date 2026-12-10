@@ -73,6 +73,13 @@ struct ImportTests {
         #expect(WebURL.parse("not a url") == nil)
     }
 
+    /// A referrer anyone can send: a label so long its Punycode count overflows is turned away, not a crash.
+    @Test func aHostTooLongToEncodeIsTurnedAway() {
+        let label = String(repeating: "é", count: 4100) + "\u{10FFFF}"
+        #expect(WebURL.punycode(label) == nil)
+        #expect(WebURL.parse("https://\(label).example/") == nil)
+    }
+
     @Test func theCSVReaderKeepsQuotedCommasAndNewlines() {
         let rows = CSV.rows("\u{FEFF}Name,URL\r\n\"Sale, winter\",\"https://a.test/?a=1\"\r\n\"Two\nlines\",\"say \"\"hi\"\"\"\n\n")
         #expect(rows == [["name": "Sale, winter", "url": "https://a.test/?a=1"], ["name": "Two\nlines", "url": "say \"hi\""]])
@@ -80,6 +87,18 @@ struct ImportTests {
 
     @Test func somethingThatIsNotAZipIsTurnedAway() {
         #expect(throws: Unzip.Failure.self) { try Unzip.textFiles(Data("date,visitors\n".utf8)) }
+    }
+
+    /// A ZIP that unpacks past the limit is turned away before it is unpacked, however small it is.
+    @Test func aZipThatUnpacksTooBigIsTurnedAway() throws {
+        let zip = try Data(contentsOf: Self.fixtures.appending(path: "plausible.zip"))
+        #expect(throws: Unzip.Failure.tooBig) { try Unzip.textFiles(zip, limit: 100) }
+        #expect(try !Unzip.textFiles(zip).isEmpty)
+    }
+
+    @Test func theCSVReaderKeepsALoneCarriageReturnAndAQuoteAtTheEnd() {
+        #expect(CSV.rows("a,b\rx,\"y\"") == [["a": "x", "b": "y"]])
+        #expect(CSV.rows("a\n\"open") == [["a": "open"]])
     }
 
     @Test func rowTimesReadEveryWayTheyAreWritten() throws {

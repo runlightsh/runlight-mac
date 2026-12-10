@@ -115,10 +115,13 @@ extension PhoneModel {
             note(error as? RunlightError ?? .unreachable(error.localizedDescription), for: key)
         }
         if icons[key].map({ now().timeIntervalSince($0.checkedAt) > 86_400 }) ?? true {
-            if let data = try? await client.icon(site: key.site) {
+            // A site with no icon is remembered as none (an empty Data), so it isn't asked for again on every
+            // refresh; `try?` would fold that answer in with a failure.
+            do throws(RunlightError) {
+                let data = try await client.icon(site: key.site)
                 icons[key] = IconEntry(data: data ?? Data(), checkedAt: now())
                 saveIcons(key.connection)
-            }
+            } catch {}
         }
     }
 

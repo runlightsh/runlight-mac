@@ -6,6 +6,8 @@ protocol TokenVault: Sendable {
     func token(for account: String) -> String?
     func setToken(_ token: String, for account: String) throws
     func removeToken(for account: String)
+    /// Every token this vault holds, gone.
+    func removeAll()
 }
 
 /// Accounts in the vault: a connection's read token, and (from milestone 9) a site's manage token.
@@ -53,6 +55,12 @@ struct Keychain: TokenVault {
         SecItemDelete(base(account) as CFDictionary)
     }
 
+    func removeAll() {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+        SecItemDelete(query as CFDictionary)
+    }
+
     private func base(_ account: String) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -72,5 +80,6 @@ final class MemoryVault: TokenVault, @unchecked Sendable {
     func token(for account: String) -> String? { lock.withLock { tokens[account] } }
     func setToken(_ token: String, for account: String) throws { lock.withLock { tokens[account] = token } }
     func removeToken(for account: String) { lock.withLock { _ = tokens.removeValue(forKey: account) } }
+    func removeAll() { lock.withLock { tokens.removeAll() } }
     var count: Int { lock.withLock { tokens.count } }
 }

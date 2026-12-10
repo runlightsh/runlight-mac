@@ -381,7 +381,7 @@ private struct InviteResult: View {
             if let url = URL(string: sent.link) {
                 Text(sent.link).font(.footnote.monospaced()).textSelection(.enabled)
                 ShareLink(item: url) { Label("Share the Invite Link", systemImage: "square.and.arrow.up") }
-                Button { UIPasteboard.general.url = url } label: { Label("Copy the Invite Link", systemImage: "doc.on.doc") }
+                Button { Clipboard.copySecret(url) } label: { Label("Copy the Invite Link", systemImage: "doc.on.doc") }
             }
         }
     }
@@ -455,7 +455,7 @@ struct TokensSettings: View {
             if let secret {
                 Section {
                     Text(secret).font(.footnote.monospaced()).textSelection(.enabled)
-                    Button { UIPasteboard.general.string = secret } label: { Label("Copy the Token", systemImage: "doc.on.doc") }
+                    Button { Clipboard.copySecret(secret) } label: { Label("Copy the Token", systemImage: "doc.on.doc") }
                 } header: {
                     Text("Your new token")
                 } footer: {

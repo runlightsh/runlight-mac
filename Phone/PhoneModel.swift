@@ -43,6 +43,13 @@ final class PhoneModel {
         self.defaults = defaults
         self.now = now
         period = Period(rawValue: defaults.string(forKey: "period") ?? "") ?? .today
+        // The Keychain outlives an app, while its files and settings go with it, so a reinstall would find the tokens
+        // of the copy that was deleted, which nothing here could use or sign out. The first launch with no connections
+        // saved clears them; an update keeps its file, and its tokens.
+        if !defaults.bool(forKey: "launched") {
+            if !store.hasSavedConnections { vault.removeAll() }
+            defaults.set(true, forKey: "launched")
+        }
         connections = store.loadConnections().map { connection in
             ConnectionState(
                 connection: connection, sites: store.cached([Site].self, Connecting.sitesKey(connection.id)) ?? [],
