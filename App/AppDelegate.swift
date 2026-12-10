@@ -77,6 +77,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusItem = item
         followMenuBarNumber()
+        // With nothing connected yet, the popover opens by itself and offers to connect: a menu bar app shows no
+        // window, and on a full menu bar, or behind a notch, its icon may not show at all. The popover then opens at
+        // the top right of the screen.
+        if model.isEmpty, let button = item.button {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.popover?.show(from: button) }
+        }
 
         #if DEBUG
         // For screenshots and UI checks: `-OpenPopover YES`, `-ExpandSite <site>`, `-OpenSettings general` (with `-AddConnection YES` for the sheet), and
